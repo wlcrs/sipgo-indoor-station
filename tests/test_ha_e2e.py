@@ -20,6 +20,7 @@ from homeassistant.components.camera import WebRTCError
 from homeassistant.config_entries import SOURCE_HASSIO
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
@@ -238,7 +239,7 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
             "Max-Forwards: 70",
             "PhoneState: 0",
             f"To: <sip:8001@127.0.0.1:{sip_port}>",
-            "User-Agent: Dahua UAC/3.0 VTO2202F-P-S2 V4.511.0.0",
+            "User-Agent: Dahua UAC/3.0 VTO2202F-P-S2 V4.511.0.0 SN:8F037BEPAJ9C8FA",
             f"Via: SIP/2.0/UDP 127.0.0.1:{door_sip_port};rport;branch=z9hG4bKreg2",
             "", "",
         ])
@@ -246,8 +247,16 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         resp200 = await asyncio.to_thread(_recv_sip, door_sock)
         assert "200 OK" in resp200
 
-        # State pushes into HA via /api/ws.
+        # State pushes into HA via /api/ws, including parsed device info.
         await _wait_for_state(hass, "binary_sensor.doorbell_registered", "on")
+        device_reg = dr.async_get(hass)
+        device = device_reg.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+        assert device is not None
+        assert device.manufacturer == "Dahua"
+        assert device.model == "VTO2202F-P-S2"
+        assert device.sw_version == "V4.511.0.0"
+        assert device.serial_number == "8F037BEPAJ9C8FA"
+        assert device.configuration_url == "http://127.0.0.1"
 
         # 2. Doorbell rings (INVITE with PCMA/PCMU + H.264)
         sdp_offer = "\r\n".join([

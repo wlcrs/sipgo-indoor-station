@@ -34,7 +34,6 @@ DESCRIPTIONS: tuple[SipGoBinarySensorDescription, ...] = (
     SipGoBinarySensorDescription(
         key="ringing",
         translation_key="ringing",
-        device_class=BinarySensorDeviceClass.OCCUPANCY,
         field="ringing",
     ),
     SipGoBinarySensorDescription(

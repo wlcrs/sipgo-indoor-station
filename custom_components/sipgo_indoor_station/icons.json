@@ -1,0 +1,57 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "registered": {
+        "default": "mdi:lan-disconnect",
+        "state": {
+          "on": "mdi:lan-connect"
+        }
+      },
+      "ringing": {
+        "default": "mdi:bell-outline",
+        "state": {
+          "on": "mdi:bell-ring"
+        }
+      },
+      "in_call": {
+        "default": "mdi:phone-off",
+        "state": {
+          "on": "mdi:phone-in-talk"
+        }
+      }
+    },
+    "sensor": {
+      "call_state": {
+        "default": "mdi:phone-outline",
+        "state": {
+          "idle": "mdi:phone-outline",
+          "ringing": "mdi:phone-ring",
+          "answered": "mdi:phone-in-talk",
+          "rejected": "mdi:phone-cancel",
+          "cancelled": "mdi:phone-missed",
+          "ended": "mdi:phone-hangup",
+          "failed": "mdi:phone-alert"
+        }
+      },
+      "audio_codec": {
+        "default": "mdi:waveform"
+      }
+    },
+    "button": {
+      "answer": {
+        "default": "mdi:phone"
+      },
+      "reject": {
+        "default": "mdi:phone-remove"
+      },
+      "hangup": {
+        "default": "mdi:phone-hangup"
+      }
+    },
+    "camera": {
+      "doorbell": {
+        "default": "mdi:doorbell-video"
+      }
+    }
+  }
+}
