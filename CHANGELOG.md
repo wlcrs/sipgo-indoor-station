@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.5] - 2027-01-01
+
+### App
+- Added outbound doorbell calling (`POST /api/call` using `sipgo.DialogUA.WriteInvite` / `DialogClientSession`) so you can connect to a registered doorbell without ringing it first, plus a **Call & Talk** button in the test UI.
+- Added targeted WebRTC/RTP debug diagnostics (SDP offer/answer, bound transceiver codecs, RTCP feedback, first 5 H.264 NAL types, `rtp_fwd_started`, `rtp_fwd_write_failed`).
+- Fixed duplicate `caller=` attributes in `sipgo` log lines.
+
+### Integration
+- Added `button.doorbell_call` (`mdi:phone-outgoing`) to initiate an outbound call to the doorbell.
+- Updated `docs/dashboard-and-notifications.md` to keep the RTSP preview inline and open `camera.doorbell` `more-info` directly from **Answer & Talk**.
+
 ## [0.1.4] - 2027-01-01
 
 ### App

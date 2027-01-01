@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.5] - 2027-01-01
+
+### Added
+- Outbound doorbell calling (`POST /api/call` via `sipgo.DialogUA.WriteInvite` / `DialogClientSession`) and **Call & Talk** button in the test UI.
+- Debug WebRTC/RTP media diagnostics (SDP offer/answer, bound transceiver codecs, RTCP feedback, first 5 H.264 NAL types, `rtp_fwd_started`, and `rtp_fwd_write_failed` warnings).
+
+### Fixed
+- Remove duplicate `caller=` attributes in `sipgo` log output.
+
 ## [0.1.4] - 2027-01-01
 
 ### Fixed
