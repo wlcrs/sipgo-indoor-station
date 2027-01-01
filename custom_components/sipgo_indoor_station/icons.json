@@ -38,6 +38,9 @@
       }
     },
     "button": {
+      "call": {
+        "default": "mdi:phone-outgoing"
+      },
       "answer": {
         "default": "mdi:phone"
       },

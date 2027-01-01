@@ -57,10 +57,10 @@ func New(
 	uaOpts := []sipgo.UserAgentOption{
 		sipgo.WithUserAgent("sipgo-indoor-station/" + config.Version),
 		sipgo.WithUserAgentTransportLayerOptions(
-			sip.WithTransportLayerLogger(logger.With("caller", "TransportLayer")),
+			sip.WithTransportLayerLogger(logger),
 		),
 		sipgo.WithUserAgentTransactionLayerOptions(
-			sip.WithTransactionLayerLogger(logger.With("caller", "TransactionLayer")),
+			sip.WithTransactionLayerLogger(logger),
 			sip.WithTransactionLayerUnhandledResponseHandler(func(r *sip.Response) {
 				slog.Debug("sip_unhandled_response", "msg", r.Short())
 			}),
@@ -73,12 +73,12 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("create sipgo ua: %w", err)
 	}
-	srv, err := sipgo.NewServer(ua, sipgo.WithServerLogger(logger.With("caller", "Server")))
+	srv, err := sipgo.NewServer(ua, sipgo.WithServerLogger(logger))
 	if err != nil {
 		_ = ua.Close()
 		return nil, fmt.Errorf("create sipgo server: %w", err)
 	}
-	client, err := sipgo.NewClient(ua, sipgo.WithClientLogger(logger.With("caller", "Client")))
+	client, err := sipgo.NewClient(ua, sipgo.WithClientLogger(logger))
 	if err != nil {
 		_ = ua.Close()
 		return nil, fmt.Errorf("create sipgo client: %w", err)
@@ -422,19 +422,35 @@ func (s *Server) handleAck(req *sip.Request, tx sip.ServerTransaction) {
 }
 
 func (s *Server) handleBye(req *sip.Request, tx sip.ServerTransaction) {
-	dialogID, err := sip.DialogIDFromRequestUAS(req)
-	if err != nil {
-		s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusCallTransactionDoesNotExists, "Call/Transaction Does Not Exist", nil))
-		return
+	var session *CallSession
+	var dialogID string
+	if id, err := sip.DialogIDFromRequestUAS(req); err == nil {
+		if sess := s.calls.Get(id); sess != nil && !sess.IsOutbound() {
+			session = sess
+			dialogID = id
+		}
 	}
-	session := s.calls.Get(dialogID)
+	if session == nil {
+		if id, err := sip.DialogIDFromRequestUAC(req); err == nil {
+			if sess := s.calls.Get(id); sess != nil && sess.IsOutbound() {
+				session = sess
+				dialogID = id
+			}
+		}
+	}
 	if session == nil {
 		s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusCallTransactionDoesNotExists, "Call/Transaction Does Not Exist", nil))
 		return
 	}
-	if err := session.Dialog.ReadBye(req, tx); err != nil {
-		slog.Warn("dialog_read_bye_failed", "call_id", session.CallID, "error", err)
-		if errors.Is(err, sipgo.ErrDialogInvalidCseq) {
+	var readErr error
+	if session.IsOutbound() {
+		readErr = session.ClientDialog.ReadBye(req, tx)
+	} else {
+		readErr = session.Dialog.ReadBye(req, tx)
+	}
+	if readErr != nil {
+		slog.Warn("dialog_read_bye_failed", "call_id", session.CallID, "error", readErr)
+		if errors.Is(readErr, sipgo.ErrDialogInvalidCseq) {
 			s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusInternalServerError, "Server Internal Error", nil))
 		} else {
 			s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusCallTransactionDoesNotExists, "Call/Transaction Does Not Exist", nil))
@@ -556,7 +572,169 @@ func (s *Server) RejectCurrentCall() (bool, error) {
 	return true, nil
 }
 
-// HangupCurrentCall terminates the active call via DialogServerSession.Bye.
+// DialDoorbell initiates an outbound SIP INVITE to the currently registered door station.
+func (s *Server) DialDoorbell() (bool, error) {
+	if s.calls.Current() != nil {
+		slog.Info("dial_doorbell_ignored", "reason", "call_already_active")
+		s.emit("command_rejected", "", map[string]any{"command": "call", "reason": "call_already_active"})
+		return false, nil
+	}
+
+	activeRegs := s.registrations.Active()
+	if len(activeRegs) == 0 {
+		slog.Info("dial_doorbell_ignored", "reason", "not_registered")
+		s.emit("command_rejected", "", map[string]any{"command": "call", "reason": "not_registered"})
+		return false, nil
+	}
+	reg := activeRegs[0]
+
+	var recipient sip.Uri
+	if err := sip.ParseUri(reg.ContactURI, &recipient); err != nil {
+		return false, fmt.Errorf("parse doorbell contact uri %q: %w", reg.ContactURI, err)
+	}
+
+	localPort, err := s.ports.Allocate(s.cfg.ListenAddress)
+	if err != nil {
+		return false, fmt.Errorf("allocate audio rtp port: %w", err)
+	}
+	localVideoPort := 0
+	if vp, err := s.ports.Allocate(s.cfg.ListenAddress); err == nil {
+		localVideoPort = vp
+	} else {
+		slog.Warn("outbound_video_rtp_port_alloc_failed", "error", err)
+	}
+	releasePorts := func() {
+		s.ports.Release(localPort)
+		s.ports.Release(localVideoPort)
+	}
+
+	sdpOffer := media.BuildSDPOffer(s.cfg.AdvertisedAddress(), localPort, localVideoPort)
+	inviteReq := sip.NewRequest(sip.INVITE, recipient)
+	inviteReq.SetTransport("UDP")
+	if reg.SourceIP != "" && reg.SourcePort > 0 {
+		inviteReq.SetDestination(net.JoinHostPort(reg.SourceIP, strconv.Itoa(reg.SourcePort)))
+	}
+	ct := sip.ContentTypeHeader("application/sdp")
+	inviteReq.AppendHeader(&ct)
+	inviteReq.SetBody([]byte(sdpOffer))
+
+	slog.Debug("sip_out", "dest", inviteReq.Destination(), "message", RedactSIPText(inviteReq.String()))
+
+	dialCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	dialog, err := s.dialogUA.WriteInvite(dialCtx, inviteReq)
+	if err != nil {
+		releasePorts()
+		s.emit("call_failed", "", map[string]any{"reason": err.Error()})
+		return false, fmt.Errorf("send outbound invite: %w", err)
+	}
+
+	var opts sipgo.AnswerOptions
+	if user, ok := s.cfg.SIPUsers[reg.Username]; ok {
+		opts.Username = user.Username
+		opts.Password = user.Password
+	}
+	if err := dialog.WaitAnswer(dialCtx, opts); err != nil {
+		_ = dialog.Close()
+		releasePorts()
+		slog.Warn("outbound_call_failed", "recipient", recipient.String(), "error", err)
+		s.emit("call_failed", "", map[string]any{"reason": err.Error()})
+		return false, fmt.Errorf("outbound invite failed: %w", err)
+	}
+
+	if dialog.InviteResponse == nil {
+		_ = dialog.Close()
+		releasePorts()
+		return false, errors.New("outbound invite returned nil response")
+	}
+
+	slog.Debug("sip_in", "source", dialog.InviteResponse.Source(), "message", RedactSIPText(dialog.InviteResponse.String()))
+	answer := media.ParseSDP(string(dialog.InviteResponse.Body()))
+	codec, pt, ok := media.SelectAudioCodec(answer)
+	if !ok || answer.RemoteIP == "" || answer.AudioPort == 0 {
+		byeCtx, byeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = dialog.Bye(byeCtx)
+		byeCancel()
+		releasePorts()
+		return false, fmt.Errorf("no compatible audio codec in doorbell SDP answer")
+	}
+
+	ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer ackCancel()
+	if err := dialog.Ack(ackCtx); err != nil {
+		_ = dialog.Close()
+		releasePorts()
+		return false, fmt.Errorf("send outbound ack: %w", err)
+	}
+
+	callID := ""
+	if cid := dialog.InviteRequest.CallID(); cid != nil {
+		callID = cid.Value()
+	}
+	session := newOutboundCallSession(callID, dialog)
+	session.InviteSource = dialog.InviteResponse.Source()
+	session.LocalRTPPort = localPort
+	session.RemoteIP = answer.RemoteIP
+	session.RemotePort = answer.AudioPort
+	session.Codec = codec
+	session.PayloadType = pt
+	session.Offer = answer
+	if localVideoPort > 0 {
+		if videoSel, ok := media.SelectVideoCodec(answer); ok {
+			session.LocalVideoRTPPort = localVideoPort
+			session.RemoteVideoIP = answer.VideoRemoteIP
+			session.RemoteVideoPort = answer.VideoPort
+			session.VideoCodec = videoSel.Codec
+			session.VideoPayloadType = videoSel.PayloadType
+			session.VideoFMTP = videoSel.FMTP
+		} else {
+			s.ports.Release(localVideoPort)
+		}
+	}
+
+	if s.mediaFactory != nil {
+		created, err := s.mediaFactory(session)
+		if err != nil {
+			byeCtx, byeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = dialog.Bye(byeCtx)
+			byeCancel()
+			s.cleanupMedia(session)
+			return false, fmt.Errorf("create media session: %w", err)
+		}
+		if err := created.Prepare(); err != nil {
+			_ = created.Close()
+			byeCtx, byeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = dialog.Bye(byeCtx)
+			byeCancel()
+			s.cleanupMedia(session)
+			return false, fmt.Errorf("prepare media session: %w", err)
+		}
+		session.Media = created
+	}
+
+	s.calls.Add(session)
+	slog.Info(
+		"outbound_call_established",
+		"call_id", callID,
+		"recipient", recipient.String(),
+		"codec", codec,
+		"payload_type", pt,
+		"video_codec", session.VideoCodec,
+		"video_payload_type", session.VideoPayloadType,
+		"remote_rtp", fmt.Sprintf("%s:%d", answer.RemoteIP, answer.AudioPort),
+		"remote_video_rtp", fmt.Sprintf("%s:%d", answer.VideoRemoteIP, answer.VideoPort),
+	)
+	s.emit("call_answered", callID, map[string]any{
+		"remote_ip":                   answer.RemoteIP,
+		"remote_port":                 answer.AudioPort,
+		"selected_audio_codec":        codec,
+		"selected_audio_payload_type": pt,
+	})
+	return true, nil
+}
+
+// HangupCurrentCall terminates the active call via DialogServerSession.Bye or DialogClientSession.Bye.
 func (s *Server) HangupCurrentCall() (bool, error) {
 	session := s.calls.Current()
 	if session == nil || (!session.TransitionIf("answered_waiting_ack", "terminating") && !session.TransitionIf("confirmed", "terminating")) {
@@ -567,12 +745,22 @@ func (s *Server) HangupCurrentCall() (bool, error) {
 
 	byeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := session.Dialog.Bye(byeCtx); err != nil {
-		slog.Warn("dialog_bye_failed", "call_id", session.CallID, "error", err)
+	var byeErr error
+	if session.IsOutbound() {
+		byeErr = session.ClientDialog.Bye(byeCtx)
+	} else {
+		byeErr = session.Dialog.Bye(byeCtx)
+	}
+	if byeErr != nil {
+		slog.Warn("dialog_bye_failed", "call_id", session.CallID, "error", byeErr)
 	}
 	if s.calls.Remove(session.DialogID) != nil {
 		s.cleanupMedia(session)
-		_ = session.Dialog.Close()
+		if session.IsOutbound() {
+			_ = session.ClientDialog.Close()
+		} else {
+			_ = session.Dialog.Close()
+		}
 		session.Finish()
 		s.emit("call_ended", session.CallID, nil)
 	}

@@ -24,6 +24,11 @@ class SipGoButtonDescription(ButtonEntityDescription):
 
 DESCRIPTIONS: tuple[SipGoButtonDescription, ...] = (
     SipGoButtonDescription(
+        key="call",
+        translation_key="call",
+        command="call",
+    ),
+    SipGoButtonDescription(
         key="answer",
         translation_key="answer",
         command="answer",

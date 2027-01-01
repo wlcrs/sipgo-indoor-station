@@ -161,6 +161,15 @@ func ApplyEvent(s *AppState, e events.Event) {
 		}
 	case "call_answered", "call_confirmed":
 		s.CallState = "answered"
+		if rip, ok := strField(e.Data, "remote_ip"); ok {
+			s.RemoteIP = &rip
+		}
+		if codec, ok := strField(e.Data, "selected_audio_codec"); ok {
+			s.SelectedAudioCodec = &codec
+		}
+		if pt, ok := intField(e.Data, "selected_audio_payload_type"); ok {
+			s.SelectedAudioPayloadType = &pt
+		}
 	case "call_rejected":
 		s.CallState = "rejected"
 	case "call_cancelled":

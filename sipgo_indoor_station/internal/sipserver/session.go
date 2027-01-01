@@ -19,13 +19,14 @@ type MediaSession interface {
 	ClosePeer() error
 }
 
-// CallSession tracks state and media for one active sipgo DialogServerSession.
+// CallSession tracks state and media for one active sipgo dialog (inbound or outbound).
 type CallSession struct {
 	mu sync.Mutex
 
 	CallID            string
 	DialogID          string
 	Dialog            *sipgo.DialogServerSession
+	ClientDialog      *sipgo.DialogClientSession
 	InviteSource      string
 	InviteCSeq        string
 	LocalRTPPort      int
@@ -60,6 +61,25 @@ func newCallSession(callID string, dialog *sipgo.DialogServerSession) *CallSessi
 		State:    "ringing",
 		done:     make(chan struct{}),
 	}
+}
+
+func newOutboundCallSession(callID string, dialog *sipgo.DialogClientSession) *CallSession {
+	dialogID := callID
+	if dialog != nil && dialog.ID != "" {
+		dialogID = dialog.ID
+	}
+	return &CallSession{
+		CallID:       callID,
+		DialogID:     dialogID,
+		ClientDialog: dialog,
+		State:        "confirmed",
+		done:         make(chan struct{}),
+	}
+}
+
+// IsOutbound reports whether this session was initiated by sipgo-indoor-station.
+func (s *CallSession) IsOutbound() bool {
+	return s.ClientDialog != nil
 }
 
 // Transition updates the call state under lock and logs the change.

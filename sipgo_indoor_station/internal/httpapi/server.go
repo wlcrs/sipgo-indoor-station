@@ -25,6 +25,7 @@ var staticFS embed.FS
 
 // CallController is implemented by sipserver.Server.
 type CallController interface {
+	DialDoorbell() (bool, error)
 	AnswerCurrentCall() (bool, error)
 	RejectCurrentCall() (bool, error)
 	HangupCurrentCall() (bool, error)
@@ -97,6 +98,7 @@ func New(cfg config.Config, eventBus *events.Bus, controller CallController) *Se
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("GET /api/state", s.handleGetState)
+	mux.HandleFunc("POST /api/call", s.handleCall)
 	mux.HandleFunc("POST /api/answer", s.handleAnswer)
 	mux.HandleFunc("POST /api/reject", s.handleReject)
 	mux.HandleFunc("POST /api/hangup", s.handleHangup)
@@ -145,6 +147,21 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 func (s *Server) handleGetState(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.snapshotState())
+}
+
+func (s *Server) handleCall(w http.ResponseWriter, _ *http.Request) {
+	st := s.snapshotState()
+	if !st.Registered {
+		s.eventBus.Publish(events.New("command_rejected", "", map[string]any{"command": "call", "reason": "not_registered"}))
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "reason": "not_registered"})
+		return
+	}
+	if st.CallState == "ringing" || st.CallState == "answered" {
+		s.eventBus.Publish(events.New("command_rejected", "", map[string]any{"command": "call", "reason": "call_already_active"}))
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "reason": "call_already_active"})
+		return
+	}
+	s.runCommand(w, "call", "", s.controller.DialDoorbell)
 }
 
 func (s *Server) handleAnswer(w http.ResponseWriter, _ *http.Request) {

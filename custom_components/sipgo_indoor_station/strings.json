@@ -35,6 +35,7 @@
       "audio_codec": { "name": "Audio codec" }
     },
     "button": {
+      "call": { "name": "Call" },
       "answer": { "name": "Answer" },
       "reject": { "name": "Reject" },
       "hangup": { "name": "Hang up" }

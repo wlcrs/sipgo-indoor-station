@@ -158,6 +158,31 @@ func SelectVideoCodec(offer SDPOffer) (VideoSelection, bool) {
 	return VideoSelection{}, false
 }
 
+// BuildSDPOffer builds an SDP offer for initiating an outbound SIP call to a door station.
+func BuildSDPOffer(localIP string, localAudioPort int, localVideoPort int) string {
+	sessionID := randomSessionID()
+	lines := []string{
+		"v=0",
+		fmt.Sprintf("o=- %d 1 IN IP4 %s", sessionID, localIP),
+		"s=SIP Indoor Station",
+		fmt.Sprintf("c=IN IP4 %s", localIP),
+		"t=0 0",
+		fmt.Sprintf("m=audio %d RTP/AVP 8 0", localAudioPort),
+		"a=rtpmap:8 PCMA/8000",
+		"a=rtpmap:0 PCMU/8000",
+		"a=sendrecv",
+	}
+	if localVideoPort > 0 {
+		lines = append(lines,
+			fmt.Sprintf("m=video %d RTP/AVP 96", localVideoPort),
+			"a=rtpmap:96 H264/90000",
+			"a=fmtp:96 packetization-mode=1;profile-level-id=42001f",
+			"a=recvonly",
+		)
+	}
+	return strings.Join(lines, "\r\n") + "\r\n"
+}
+
 // BuildSDPAnswer builds an SDP answer with negotiated audio and optional H.264 receive-only video.
 // When video is nil and the offer included video, the video m-line is explicitly rejected with port 0.
 func BuildSDPAnswer(localIP string, localPort int, codec string, payloadType int, offer SDPOffer, video *VideoSelection) string {

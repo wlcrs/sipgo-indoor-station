@@ -14,6 +14,7 @@ import (
 
 type stubController struct{}
 
+func (stubController) DialDoorbell() (bool, error)             { return false, nil }
 func (stubController) AnswerCurrentCall() (bool, error)        { return false, nil }
 func (stubController) RejectCurrentCall() (bool, error)        { return false, nil }
 func (stubController) HangupCurrentCall() (bool, error)        { return false, nil }

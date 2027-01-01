@@ -414,3 +414,152 @@ func TestSIPDialogEdgeCases(t *testing.T) {
 	}
 	t.Fatal("expected rejected call to be removed from registry")
 }
+
+func TestOutboundCallDoorbell(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sipPort := pc.LocalAddr().(*net.UDPAddr).Port
+	_ = pc.Close()
+
+	doorConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = doorConn.Close() }()
+	doorPort := doorConn.LocalAddr().(*net.UDPAddr).Port
+
+	cfg := config.Config{
+		ListenAddress:      "127.0.0.1",
+		LocalAddress:       "127.0.0.1",
+		SIPPort:            sipPort,
+		SIPRealm:           "127.0.0.1",
+		SIPNonceTTL:        300,
+		SIPRegistrationTTL: 3600,
+		SIPUsers: map[string]config.SipUser{
+			"8001": {Username: "8001", Password: "secret", Realm: "127.0.0.1"},
+		},
+	}
+
+	bus := events.NewBus()
+	regs := registration.NewRegistry(3600, "")
+	ttl := 3600
+	regs.Register("8001", fmt.Sprintf("sip:8001@127.0.0.1:%d", doorPort), "127.0.0.1", doorPort, "Dahua UAC/3.0 VTO2202F-P-S2 V4.511.0.0", &ttl)
+
+	ports := media.NewPortAllocator(45200, 45210)
+	srv, err := New(cfg, regs, bus, ports, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Start(ctx) }()
+	time.Sleep(150 * time.Millisecond)
+
+	errCh := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 4096)
+		_ = doorConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		n, remote, err := doorConn.ReadFromUDP(buf)
+		if err != nil {
+			errCh <- fmt.Errorf("read INVITE: %w", err)
+			return
+		}
+		inv := string(buf[:n])
+		if !strings.HasPrefix(inv, "INVITE ") || !strings.Contains(inv, "m=audio ") || !strings.Contains(inv, "m=video ") {
+			errCh <- fmt.Errorf("unexpected INVITE:\n%s", inv)
+			return
+		}
+		var headers []string
+		for _, line := range strings.Split(inv, "\r\n") {
+			lower := strings.ToLower(line)
+			if strings.HasPrefix(lower, "via:") || strings.HasPrefix(lower, "from:") || strings.HasPrefix(lower, "call-id:") || strings.HasPrefix(lower, "cseq:") {
+				headers = append(headers, line)
+			} else if strings.HasPrefix(lower, "to:") {
+				headers = append(headers, line+";tag=doortag1")
+			}
+		}
+		answerSDP := strings.Join([]string{
+			"v=0",
+			"o=- 1 1 IN IP4 127.0.0.1",
+			"s=Dahua",
+			"c=IN IP4 127.0.0.1",
+			"t=0 0",
+			"m=audio 20000 RTP/AVP 0",
+			"a=rtpmap:0 PCMU/8000",
+			"a=sendrecv",
+			"m=video 20001 RTP/AVP 96",
+			"a=rtpmap:96 H264/90000",
+			"a=sendonly",
+			"",
+		}, "\r\n")
+		resp := append([]string{
+			"SIP/2.0 200 OK",
+		}, headers...)
+		resp = append(resp,
+			fmt.Sprintf("Contact: <sip:8001@127.0.0.1:%d>", doorPort),
+			"Content-Type: application/sdp",
+			fmt.Sprintf("Content-Length: %d", len(answerSDP)),
+			"",
+			answerSDP,
+		)
+		if _, err := doorConn.WriteToUDP([]byte(strings.Join(resp, "\r\n")), remote); err != nil {
+			errCh <- fmt.Errorf("write 200 OK: %w", err)
+			return
+		}
+		// Expect ACK
+		n, _, err = doorConn.ReadFromUDP(buf)
+		if err != nil {
+			errCh <- fmt.Errorf("read ACK: %w", err)
+			return
+		}
+		if !strings.HasPrefix(string(buf[:n]), "ACK ") {
+			errCh <- fmt.Errorf("expected ACK, got:\n%s", string(buf[:n]))
+			return
+		}
+		// Expect BYE and reply 200 OK
+		n, remote, err = doorConn.ReadFromUDP(buf)
+		if err != nil {
+			errCh <- fmt.Errorf("read BYE: %w", err)
+			return
+		}
+		bye := string(buf[:n])
+		if !strings.HasPrefix(bye, "BYE ") {
+			errCh <- fmt.Errorf("expected BYE, got:\n%s", bye)
+			return
+		}
+		var byeHeaders []string
+		for _, line := range strings.Split(bye, "\r\n") {
+			lower := strings.ToLower(line)
+			if strings.HasPrefix(lower, "via:") || strings.HasPrefix(lower, "from:") || strings.HasPrefix(lower, "to:") || strings.HasPrefix(lower, "call-id:") || strings.HasPrefix(lower, "cseq:") {
+				byeHeaders = append(byeHeaders, line)
+			}
+		}
+		byeOK := append([]string{"SIP/2.0 200 OK"}, byeHeaders...)
+		byeOK = append(byeOK, "Content-Length: 0", "", "")
+		_, err = doorConn.WriteToUDP([]byte(strings.Join(byeOK, "\r\n")), remote)
+		errCh <- err
+	}()
+
+	ok, err := srv.DialDoorbell()
+	if err != nil || !ok {
+		t.Fatalf("DialDoorbell failed: ok=%v err=%v", ok, err)
+	}
+	sess := srv.calls.Current()
+	if sess == nil || !sess.IsOutbound() || sess.Codec != "PCMU" || sess.VideoCodec != "H264" {
+		t.Fatalf("unexpected outbound session: %+v", sess)
+	}
+	ok, err = srv.HangupCurrentCall()
+	if err != nil || !ok {
+		t.Fatalf("HangupCurrentCall failed: ok=%v err=%v", ok, err)
+	}
+	if srv.calls.Current() != nil {
+		t.Fatal("expected outbound call to be removed after hangup")
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("simulated doorbell error: %v", err)
+	}
+}

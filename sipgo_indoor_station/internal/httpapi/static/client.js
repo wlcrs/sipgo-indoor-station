@@ -16,6 +16,7 @@ const remoteAudio = document.getElementById("remoteAudio");
 const remoteVideo = document.getElementById("remoteVideo");
 const micWarningEl = document.getElementById("micWarning");
 
+const callTalkBtn = document.getElementById("callTalk");
 const answerTalkBtn = document.getElementById("answerTalk");
 const rejectBtn = document.getElementById("reject");
 const hangupBtn = document.getElementById("hangup");
@@ -46,8 +47,10 @@ function log(message) {
 }
 
 function updateButtons(state) {
+  const registered = Boolean(state.registered);
   const ringing = state.call_state === "ringing";
   const inCall = state.call_state === "answered";
+  callTalkBtn.disabled = !registered || ringing || inCall;
   answerTalkBtn.disabled = !ringing;
   rejectBtn.disabled = !ringing;
   hangupBtn.disabled = !inCall;
@@ -256,6 +259,17 @@ function disconnectAudio() {
   audioStatusEl.textContent = "Disconnected";
   audioStatusEl.className = "value";
 }
+
+callTalkBtn.addEventListener("click", async () => {
+  try {
+    log("Calling doorbell…");
+    await postCommand("api/call");
+    log("Outbound call connected, starting WebRTC audio/video…");
+    await connectAudio();
+  } catch (err) {
+    log(err.message);
+  }
+});
 
 answerTalkBtn.addEventListener("click", async () => {
   try {

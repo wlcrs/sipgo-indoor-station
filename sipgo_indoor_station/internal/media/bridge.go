@@ -211,12 +211,14 @@ func (b *PionBridge) HandleWebRTCOffer(sdpOffer string) (string, error) {
 		cleanupOnErr()
 		return "", fmt.Errorf("create local audio track: %w", err)
 	}
-	if _, err := pc.AddTrack(localAudioTrack); err != nil {
+	audioSender, err := pc.AddTrack(localAudioTrack)
+	if err != nil {
 		cleanupOnErr()
 		return "", fmt.Errorf("add local audio track: %w", err)
 	}
 
 	var localVideoTrack *webrtc.TrackLocalStaticRTP
+	var videoSender *webrtc.RTPSender
 	if videoConn != nil {
 		localVideoTrack, err = webrtc.NewTrackLocalStaticRTP(
 			webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000},
@@ -227,7 +229,8 @@ func (b *PionBridge) HandleWebRTCOffer(sdpOffer string) (string, error) {
 			cleanupOnErr()
 			return "", fmt.Errorf("create local video track: %w", err)
 		}
-		if _, err := pc.AddTrack(localVideoTrack); err != nil {
+		videoSender, err = pc.AddTrack(localVideoTrack)
+		if err != nil {
 			cleanupOnErr()
 			return "", fmt.Errorf("add local video track: %w", err)
 		}
@@ -268,6 +271,7 @@ func (b *PionBridge) HandleWebRTCOffer(sdpOffer string) (string, error) {
 		b.forwardBrowserToStation(remoteTrack)
 	})
 
+	slog.Debug("webrtc_sdp_offer", "call_id", b.cfg.CallID, "sdp", sdpOffer)
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{
 		Type: webrtc.SDPTypeOffer,
 		SDP:  sdpOffer,
@@ -284,6 +288,45 @@ func (b *PionBridge) HandleWebRTCOffer(sdpOffer string) (string, error) {
 	if err := pc.SetLocalDescription(answer); err != nil {
 		cleanupOnErr()
 		return "", fmt.Errorf("set local description: %w", err)
+	}
+	slog.Debug("webrtc_sdp_answer", "call_id", b.cfg.CallID, "sdp", answer.SDP)
+
+	for _, t := range pc.GetTransceivers() {
+		if t.Kind() == webrtc.RTPCodecTypeAudio || t.Kind() == webrtc.RTPCodecTypeVideo {
+			var codecInfo string
+			if s := t.Sender(); s != nil {
+				if params := s.GetParameters(); len(params.Codecs) > 0 {
+					c := params.Codecs[0]
+					codecInfo = fmt.Sprintf("%s pt=%d fmtp=%q", c.MimeType, c.PayloadType, c.SDPFmtpLine)
+				}
+			}
+			slog.Debug("webrtc_transceiver_state", "call_id", b.cfg.CallID, "kind", t.Kind().String(), "direction", t.Direction().String(), "sender_codec", codecInfo)
+		}
+	}
+
+	go func(s *webrtc.RTPSender, kind string) {
+		for {
+			pkts, _, err := s.ReadRTCP()
+			if err != nil {
+				return
+			}
+			for _, p := range pkts {
+				slog.Debug("webrtc_rtcp_rx", "call_id", b.cfg.CallID, "kind", kind, "type", fmt.Sprintf("%T", p))
+			}
+		}
+	}(audioSender, "audio")
+	if videoSender != nil {
+		go func(s *webrtc.RTPSender, kind string) {
+			for {
+				pkts, _, err := s.ReadRTCP()
+				if err != nil {
+					return
+				}
+				for _, p := range pkts {
+					slog.Debug("webrtc_rtcp_rx", "call_id", b.cfg.CallID, "kind", kind, "type", fmt.Sprintf("%T", p))
+				}
+			}
+		}(videoSender, "video")
 	}
 
 	b.mu.Lock()
@@ -462,6 +505,9 @@ func (b *PionBridge) forwardStationToBrowser(conn *net.UDPConn, track *webrtc.Tr
 	}
 	var pkt rtp.Packet
 	loggedRx := false
+	loggedFwd := false
+	loggedWriteErr := false
+	loggedNAL := 0
 
 	for {
 		select {
@@ -494,10 +540,30 @@ func (b *PionBridge) forwardStationToBrowser(conn *net.UDPConn, track *webrtc.Tr
 			if isVideo {
 				eventName = "video_rtp_rx_started"
 			}
-			slog.Info(eventName, "call_id", b.cfg.CallID, "from", srcAddr, "pt", pkt.PayloadType, "bytes", n)
+			slog.Info(eventName, "call_id", b.cfg.CallID, "from", srcAddr, "pt", pkt.PayloadType, "bytes", n, "ext", pkt.Extension, "pad", pkt.Padding, "marker", pkt.Marker)
 		}
-		if err := track.WriteRTP(&pkt); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+		if isVideo && loggedNAL < 5 && len(pkt.Payload) > 0 {
+			loggedNAL++
+			nalType := pkt.Payload[0] & 0x1F
+			fuType := -1
+			if nalType == 28 && len(pkt.Payload) > 1 {
+				fuType = int(pkt.Payload[1] & 0x1F)
+			}
+			slog.Debug("video_rtp_nal", "call_id", b.cfg.CallID, "bytes", n, "nal_type", nalType, "fu_type", fuType, "marker", pkt.Marker, "ts", pkt.Timestamp)
+		}
+		if err := track.WriteRTP(&pkt); err != nil {
+			if errors.Is(err, io.ErrClosedPipe) {
+				continue
+			}
+			if !loggedWriteErr {
+				loggedWriteErr = true
+				slog.Warn("rtp_fwd_write_failed", "call_id", b.cfg.CallID, "video", isVideo, "error", err)
+			}
 			return
+		}
+		if !loggedFwd {
+			loggedFwd = true
+			slog.Info("rtp_fwd_started", "call_id", b.cfg.CallID, "video", isVideo, "pt", pkt.PayloadType, "bytes", n)
 		}
 	}
 }

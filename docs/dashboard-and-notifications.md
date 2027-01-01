@@ -10,7 +10,7 @@ Replace these placeholders with your own values:
 
 ## 1. Doorbell Intercom Card (Lovelace YAML)
 
-Shows your existing RTSP camera for instant live preview *before* answering, then switches to `camera.doorbell` (native HA 2026.11+ two-way WebRTC audio + SIP H.264 video) once answered.
+Keeps your existing RTSP camera inline for instant preview before, during, and after a call — without opening a competing receive-only WebRTC stream on `camera.doorbell`. Because Home Assistant 2026.11+'s native **Start talking** button lives in the camera's `more-info` dialog, **Answer & Talk** opens `camera.doorbell`'s `more-info` popup directly (which automatically answers a ringing SIP call and starts a single WebRTC two-way audio + H.264 video session).
 
 ```yaml
 type: vertical-stack
@@ -26,33 +26,15 @@ cards:
       - entity: sensor.doorbell_audio_codec
         name: Codec
 
-  # Pre-answer preview: always-on RTSP camera (idle or ringing)
-  - type: conditional
-    conditions:
-      - condition: state
-        entity: binary_sensor.doorbell_in_call
-        state: "off"
-    card:
-      type: picture-entity
-      entity: camera.front_door_rtsp
-      name: Front Door (Preview)
-      camera_view: live
-      show_state: false
+  # Always-on RTSP preview — avoids swapping streams and never opens a
+  # competing recvonly WebRTC peer on camera.doorbell.
+  - type: picture-entity
+    entity: camera.front_door_rtsp
+    name: Front Door
+    camera_view: live
+    show_state: false
 
-  # Active call: native WebRTC two-way audio + SIP H.264 video
-  - type: conditional
-    conditions:
-      - condition: state
-        entity: binary_sensor.doorbell_in_call
-        state: "on"
-    card:
-      type: picture-entity
-      entity: camera.doorbell
-      name: Front Door (Live Call)
-      camera_view: live
-      show_state: false
-
-  # Ringing actions
+  # Ringing: 1 tap opens camera.doorbell more-info (auto-answers the SIP call)
   - type: conditional
     conditions:
       - condition: state
@@ -62,14 +44,11 @@ cards:
       type: horizontal-stack
       cards:
         - type: button
-          entity: button.doorbell_answer
-          name: Answer
+          entity: camera.doorbell
+          name: Answer & Talk
           icon: mdi:phone
           tap_action:
-            action: perform-action
-            perform_action: button.press
-            target:
-              entity_id: button.doorbell_answer
+            action: more-info
         - type: button
           entity: button.doorbell_reject
           name: Reject
@@ -80,22 +59,30 @@ cards:
             target:
               entity_id: button.doorbell_reject
 
-  # Active call action
+  # Active call: reopen popup to talk, or hang up
   - type: conditional
     conditions:
       - condition: state
         entity: binary_sensor.doorbell_in_call
         state: "on"
     card:
-      type: button
-      entity: button.doorbell_hang_up
-      name: Hang up
-      icon: mdi:phone-hangup
-      tap_action:
-        action: perform-action
-        perform_action: button.press
-        target:
-          entity_id: button.doorbell_hang_up
+      type: horizontal-stack
+      cards:
+        - type: button
+          entity: camera.doorbell
+          name: Open Call / Talk
+          icon: mdi:microphone
+          tap_action:
+            action: more-info
+        - type: button
+          entity: button.doorbell_hang_up
+          name: Hang up
+          icon: mdi:phone-hangup
+          tap_action:
+            action: perform-action
+            perform_action: button.press
+            target:
+              entity_id: button.doorbell_hang_up
 ```
 
 ## 2. Away-from-Home Android Notification Automation
@@ -131,4 +118,7 @@ actions:
 ## Notes
 
 - Enable **Two-way audio** under *Settings → System → Labs* in Home Assistant Core **2026.11+**.
+- Access Home Assistant over **HTTPS** (or `localhost`) — browsers and the Companion App block microphone access on plain HTTP.
+- Keep `button.doorbell_answer` for automations or listen-only answering; **Answer & Talk** bypasses it because opening `camera.doorbell`'s `more-info` dialog auto-answers when ringing.
+- Closing the `more-info` popup leaves the SIP call connected so you can reopen it with **Open Call / Talk**, or end it with **Hang up**.
 - For away-from-home WebRTC over 4G/5G, STUN alone may fail behind carrier-grade/symmetric NAT; configure a TURN server (`webrtc_turn_servers`) in `sipgo-indoor-station` or connect via WireGuard/Tailscale.
