@@ -262,14 +262,14 @@ func (s *Server) handleWebRTCWS(w http.ResponseWriter, r *http.Request) {
 	client := &wsClient{conn: conn}
 
 	s.webrtcMu.Lock()
-	if s.cfg.WebRTCSinglePeer && s.activeWebRTC != nil {
-		s.webrtcMu.Unlock()
-		_ = client.writeJSON(map[string]any{"type": "error", "message": "another WebRTC peer is already connected"})
-		client.close()
-		return
-	}
+	prev := s.activeWebRTC
 	s.activeWebRTC = client
 	s.webrtcMu.Unlock()
+
+	if prev != nil {
+		slog.Info("webrtc_peer_replacing_existing")
+		prev.close()
+	}
 
 	slog.Info("webrtc_peer_connected")
 	if ms := s.controller.ActiveMediaSession(); ms != nil {
@@ -281,15 +281,18 @@ func (s *Server) handleWebRTCWS(w http.ResponseWriter, r *http.Request) {
 
 	defer func() {
 		s.webrtcMu.Lock()
-		if s.activeWebRTC == client {
+		isOwner := s.activeWebRTC == client
+		if isOwner {
 			s.activeWebRTC = nil
 		}
 		s.webrtcMu.Unlock()
-		if ms := s.controller.ActiveMediaSession(); ms != nil {
-			_ = ms.ClosePeer()
+		if isOwner {
+			if ms := s.controller.ActiveMediaSession(); ms != nil {
+				_ = ms.ClosePeer()
+			}
 		}
 		client.close()
-		slog.Info("webrtc_peer_disconnected")
+		slog.Info("webrtc_peer_disconnected", "owner", isOwner)
 	}()
 
 	for {

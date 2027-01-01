@@ -147,13 +147,17 @@ func (b *PionBridge) HandleWebRTCOffer(sdpOffer string) (string, error) {
 		b.mu.Unlock()
 		return "", errors.New("bridge is closed")
 	}
-	if b.cfg.SinglePeer && b.pc != nil {
-		b.mu.Unlock()
-		return "", errors.New("a WebRTC peer is already connected")
-	}
+	hasExistingPeer := b.pc != nil
 	rtpConn := b.rtpConn
 	videoConn := b.videoRTPConn
 	b.mu.Unlock()
+
+	// Seamlessly replace an existing WebRTC peer (e.g. Lovelace card -> more-info popup,
+	// or recvonly preview -> sendrecv talkback) while keeping the SIP call & RTP sockets alive.
+	if hasExistingPeer {
+		slog.Info("webrtc_replacing_existing_peer", "call_id", b.cfg.CallID)
+		_ = b.ClosePeer()
+	}
 
 	me := &webrtc.MediaEngine{}
 	if err := b.registerCodecs(me); err != nil {

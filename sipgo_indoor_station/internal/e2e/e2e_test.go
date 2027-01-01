@@ -581,6 +581,60 @@ func TestFullDoorbellCallEndToEnd(t *testing.T) {
 		t.Fatal("timed out waiting for browser->doorbell PCMA audio RTP")
 	}
 
+	// 5b. Verify a second WebRTC peer (e.g. more-info popup / Start talking) seamlessly takes over
+	// without "another WebRTC peer is already connected" errors.
+	wsConn2, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("second /webrtc/ws dial failed: %v", err)
+	}
+	defer func() { _ = wsConn2.Close() }()
+
+	// Drain initial state frame.
+	var initState map[string]any
+	if err := wsConn2.ReadJSON(&initState); err != nil {
+		t.Fatalf("second ws initial state read failed: %v", err)
+	}
+	pc2, err := webrtc.NewAPI(webrtc.WithMediaEngine(me), webrtc.WithSettingEngine(browserSE)).NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pc2.Close() }()
+	if _, err := pc2.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{
+		Direction: webrtc.RTPTransceiverDirectionSendrecv,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pc2.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{
+		Direction: webrtc.RTPTransceiverDirectionRecvonly,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	offer2, err := pc2.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gather2 := webrtc.GatheringCompletePromise(pc2)
+	if err := pc2.SetLocalDescription(offer2); err != nil {
+		t.Fatal(err)
+	}
+	<-gather2
+	if err := wsConn2.WriteJSON(map[string]any{"type": "offer", "sdp": pc2.LocalDescription().SDP}); err != nil {
+		t.Fatal(err)
+	}
+	gotAnswer2 := false
+	for !gotAnswer2 {
+		var msg map[string]any
+		if err := wsConn2.ReadJSON(&msg); err != nil {
+			t.Fatalf("second ws read failed waiting for answer: %v", err)
+		}
+		if msg["type"] == "error" {
+			t.Fatalf("second peer rejected instead of taking over: %+v", msg)
+		}
+		if msg["type"] == "answer" {
+			gotAnswer2 = true
+		}
+	}
+
 	// 6. Doorbell sends BYE -> 200 OK -> state becomes ended
 	bye := strings.Join([]string{
 		"BYE sip:sipgo_indoor_station@127.0.0.1:" + strconv.Itoa(sipPort) + " SIP/2.0",
