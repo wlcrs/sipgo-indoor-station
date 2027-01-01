@@ -113,9 +113,10 @@ def _extract_www_authenticate(sip_msg: str) -> str:
     raise AssertionError(f"No WWW-Authenticate header in:\n{sip_msg}")
 
 
-def _extract_to_tag(sip_msg: str) -> str:
+def _extract_tag(sip_msg: str, header_name: str) -> str:
+    prefix = f"{header_name.lower()}:"
     for line in sip_msg.split("\r\n"):
-        if line.lower().startswith("to:") and "tag=" in line.lower():
+        if line.lower().startswith(prefix) and "tag=" in line.lower():
             idx = line.lower().index("tag=")
             return line[idx + 4 :].split(";", 1)[0].strip()
     return ""
@@ -292,10 +293,12 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         door_sock.sendto(invite1.encode(), server_addr)
 
         got_180 = False
+        tag_180 = ""
         while not got_180:
             msg = await asyncio.to_thread(_recv_sip, door_sock)
             if "180 Ringing" in msg:
                 got_180 = True
+                tag_180 = _extract_tag(msg, "to")
             else:
                 assert "100 Trying" in msg, f"unexpected response: {msg}"
 
@@ -315,7 +318,8 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         assert "200 OK" in inv200
         assert "m=audio " in inv200 and "RTP/AVP 8" in inv200
         assert "m=video " in inv200 and "RTP/AVP 96" in inv200
-        to_tag = _extract_to_tag(inv200)
+        to_tag = _extract_tag(inv200, "to")
+        assert tag_180 and to_tag == tag_180
 
         # Doorbell sends ACK -> HA sees in_call=on
         ack = "\r\n".join([
@@ -343,6 +347,7 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         )
         bye_msg = await asyncio.to_thread(_recv_sip, door_sock)
         assert bye_msg.startswith("BYE ")
+        assert _extract_tag(bye_msg, "from") == to_tag
         await _wait_for_state(hass, "binary_sensor.doorbell_in_call", "off")
         await _wait_for_state(hass, "sensor.doorbell_call_state", "ended")
         assert camera_entity.camera_entity_capabilities.two_way_audio is False

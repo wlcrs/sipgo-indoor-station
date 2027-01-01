@@ -112,6 +112,76 @@ func (a *SupervisorAnnouncer) Announce(username string) {
 	slog.Info("supervisor_discovery_sent", "service", ServiceName, "host", a.hostname, "port", a.httpPort, "username", username)
 }
 
+// DetectLocalIP queries Home Assistant Supervisor /network/info for the primary
+// non-loopback IPv4 address when LOCAL_ADDRESS is not explicitly configured.
+func DetectLocalIP() string {
+	token := strings.TrimSpace(os.Getenv("SUPERVISOR_TOKEN"))
+	if token == "" {
+		return ""
+	}
+	return detectLocalIPFrom(DefaultSupervisorURL, token, &http.Client{Timeout: 5 * time.Second})
+}
+
+func detectLocalIPFrom(baseURL, token string, client *http.Client) string {
+	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(baseURL, "/")+"/network/info", nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Warn("supervisor_network_info_failed", "error", err)
+		return ""
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
+	if resp.StatusCode >= 300 {
+		slog.Warn("supervisor_network_info_rejected", "status", resp.StatusCode)
+		return ""
+	}
+
+	var payload struct {
+		Data struct {
+			Interfaces []struct {
+				Primary bool `json:"primary"`
+				Enabled bool `json:"enabled"`
+				IPv4    struct {
+					Address []string `json:"address"`
+				} `json:"ipv4"`
+			} `json:"interfaces"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		slog.Warn("supervisor_network_info_decode_failed", "error", err)
+		return ""
+	}
+
+	pick := func(requirePrimary bool) string {
+		for _, iface := range payload.Data.Interfaces {
+			if requirePrimary && !iface.Primary {
+				continue
+			}
+			if !iface.Enabled {
+				continue
+			}
+			for _, cidr := range iface.IPv4.Address {
+				ip := strings.SplitN(cidr, "/", 2)[0]
+				if ip != "" && !strings.HasPrefix(ip, "127.") {
+					return ip
+				}
+			}
+		}
+		return ""
+	}
+	if ip := pick(true); ip != "" {
+		return ip
+	}
+	return pick(false)
+}
+
 func (a *SupervisorAnnouncer) clearAnnounced(username string) {
 	a.mu.Lock()
 	delete(a.announced, username)

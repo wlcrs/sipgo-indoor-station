@@ -63,3 +63,29 @@ func TestSupervisorAnnouncerNoopWithoutToken(t *testing.T) {
 	}
 	a.Announce("8001") // must not panic or attempt HTTP call
 }
+
+func TestDetectLocalIPFromSupervisorNetworkInfo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/network/info" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			t.Errorf("unexpected auth header: %q", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"data": {
+				"interfaces": [
+					{"primary": false, "enabled": true, "ipv4": {"address": ["172.30.32.1/23"]}},
+					{"primary": true, "enabled": true, "ipv4": {"address": ["192.168.1.125/24"]}}
+				]
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	ip := detectLocalIPFrom(srv.URL, "tok", srv.Client())
+	if ip != "192.168.1.125" {
+		t.Fatalf("expected 192.168.1.125, got %q", ip)
+	}
+}

@@ -269,10 +269,18 @@ func TestFullDoorbellCallEndToEnd(t *testing.T) {
 	}
 
 	got180 := false
+	tag180 := ""
 	for !got180 {
 		msg := readSIP()
 		if strings.Contains(msg, "180 Ringing") {
 			got180 = true
+			for _, line := range strings.Split(msg, "\r\n") {
+				if strings.HasPrefix(strings.ToLower(line), "to:") {
+					if idx := strings.Index(strings.ToLower(line), "tag="); idx >= 0 {
+						tag180 = strings.TrimSpace(line[idx+4:])
+					}
+				}
+			}
 		} else if !strings.Contains(msg, "100 Trying") {
 			t.Fatalf("unexpected INVITE provisional response:\n%s", msg)
 		}
@@ -311,6 +319,9 @@ func TestFullDoorbellCallEndToEnd(t *testing.T) {
 				toTag = strings.TrimSpace(line[idx+4:])
 			}
 		}
+	}
+	if tag180 == "" || toTag == "" || tag180 != toTag {
+		t.Fatalf("To tag mismatch between 180 Ringing (%q) and 200 OK (%q)", tag180, toTag)
 	}
 
 	// Send SIP ACK

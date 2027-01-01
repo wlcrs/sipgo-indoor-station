@@ -25,6 +25,15 @@ func main() {
 		logLevel = slog.LevelDebug
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel})))
+
+	if cfg.LocalAddress == "" {
+		if detected := discovery.DetectLocalIP(); detected != "" {
+			cfg.LocalAddress = detected
+			slog.Info("local_address_autodetected", "local_address", detected)
+		} else if cfg.ListenAddress == "0.0.0.0" {
+			slog.Warn("local_address_not_set_advertising_unspecified", "address", "0.0.0.0")
+		}
+	}
 	eventBus := events.NewBus()
 	regs := registration.NewRegistry(cfg.SIPRegistrationTTL, cfg.SIPRegistrationStorePath)
 	ports := media.NewPortAllocator(cfg.RTPPortMin, cfg.RTPPortMax)

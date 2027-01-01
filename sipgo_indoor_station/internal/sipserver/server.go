@@ -582,9 +582,10 @@ func (s *Server) responseForCall(session *CallSession, statusCode int, reason st
 		if to.Params == nil {
 			to.Params = sip.NewParams()
 		}
-		if !to.Params.Has("tag") {
-			to.Params.Add("tag", session.LocalToTag)
-		}
+		// sip.NewResponseFromRequest generates a random To tag per call;
+		// replace it so 180 Ringing, 200 OK, and outbound BYE share one dialog tag.
+		to.Params.Remove("tag")
+		to.Params.Add("tag", session.LocalToTag)
 	}
 	if contentType != "" {
 		ct := sip.ContentTypeHeader(contentType)
