@@ -1,0 +1,67 @@
+"""Async HTTP/WebSocket client for the sipgo-indoor-station app."""
+
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import urljoin
+
+import aiohttp
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+
+class SipGoApiError(Exception):
+    """Raised when a request to sipgo-indoor-station fails."""
+
+
+class SipGoClient:
+    """Thin async client for the sipgo-indoor-station HTTP and WebSocket API."""
+
+    def __init__(self, hass: HomeAssistant, base_url: str) -> None:
+        self.hass = hass
+        self.base_url = base_url.rstrip("/")
+
+    @property
+    def session(self) -> aiohttp.ClientSession:
+        return async_get_clientsession(self.hass)
+
+    def http_url(self, path: str) -> str:
+        return urljoin(f"{self.base_url}/", path.lstrip("/"))
+
+    def ws_url(self, path: str) -> str:
+        url = self.http_url(path)
+        if url.startswith("https://"):
+            return f"wss://{url.removeprefix('https://')}"
+        return f"ws://{url.removeprefix('http://')}"
+
+    async def async_get_state(self) -> dict[str, Any]:
+        """Fetch current registration and call state."""
+        url = self.http_url("/api/state")
+        try:
+            async with self.session.get(url) as response:
+                if response.status >= 400:
+                    body = await response.text()
+                    raise SipGoApiError(f"GET /api/state failed: {response.status} {body}")
+                payload = await response.json()
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise SipGoApiError(f"GET /api/state failed: {err}") from err
+        if not isinstance(payload, dict):
+            raise SipGoApiError("GET /api/state returned non-object JSON")
+        return payload
+
+    async def async_command(self, command: str) -> dict[str, Any]:
+        """Send a call control command (answer, reject, hangup)."""
+        url = self.http_url(f"/api/{command}")
+        try:
+            async with self.session.post(url) as response:
+                try:
+                    payload = await response.json()
+                except aiohttp.ContentTypeError:
+                    payload = {"ok": response.status < 400}
+                if response.status >= 400:
+                    reason = payload.get("reason") if isinstance(payload, dict) else ""
+                    raise SipGoApiError(f"POST /api/{command} failed: {response.status} {reason}".strip())
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise SipGoApiError(f"POST /api/{command} failed: {err}") from err
+        return payload if isinstance(payload, dict) else {"ok": True}

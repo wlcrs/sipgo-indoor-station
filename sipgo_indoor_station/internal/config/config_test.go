@@ -1,0 +1,69 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLoadFromHAOptionsAndEnvOverride(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "options.json")
+	content := `{
+		"local_address": "192.168.1.125",
+		"sip_username": "8001",
+		"sip_password": "secret",
+		"sip_realm": "192.168.1.125",
+		"webrtc_ice_candidates": "192.168.1.125, 10.0.0.5",
+		"webrtc_stun_servers": "stun:stun.example.com:3478",
+		"log_level": "debug"
+	}`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Override one option via env var to ensure env takes precedence.
+	t.Setenv("SIP_REALM", "override.local")
+
+	cfg := LoadFrom(path)
+	if cfg.LocalAddress != "192.168.1.125" {
+		t.Fatalf("expected local_address=192.168.1.125, got %q", cfg.LocalAddress)
+	}
+	if cfg.SIPRealm != "override.local" {
+		t.Fatalf("expected env override SIP_REALM=override.local, got %q", cfg.SIPRealm)
+	}
+	user, ok := cfg.SIPUsers["8001"]
+	if !ok || user.Password != "secret" || user.Realm != "override.local" {
+		t.Fatalf("unexpected SIP user: %+v", cfg.SIPUsers)
+	}
+	if cfg.SIPRegistrationStorePath != "/data/sip_registrations.json" {
+		t.Fatalf("expected HA default reg store path, got %q", cfg.SIPRegistrationStorePath)
+	}
+	if cfg.RTPPortMin != 40000 || cfg.RTPPortMax != 40001 {
+		t.Fatalf("expected HA default RTP ports 40000-40001, got %d-%d", cfg.RTPPortMin, cfg.RTPPortMax)
+	}
+	if cfg.WebRTCICEUDPPort != 8556 {
+		t.Fatalf("expected HA default ICE UDP port 8556, got %d", cfg.WebRTCICEUDPPort)
+	}
+	if len(cfg.WebRTCICECandidates) != 2 || cfg.WebRTCICECandidates[1] != "10.0.0.5" {
+		t.Fatalf("unexpected ice candidates: %+v", cfg.WebRTCICECandidates)
+	}
+	if cfg.LogLevel != "debug" {
+		t.Fatalf("expected log_level=debug, got %q", cfg.LogLevel)
+	}
+}
+
+func TestLoadFromMissingOptionsUsesStandaloneDefaults(t *testing.T) {
+	cfg := LoadFrom(filepath.Join(t.TempDir(), "does-not-exist.json"))
+	if cfg.SIPRegistrationStorePath != "" {
+		t.Fatalf("expected empty reg store path outside HA, got %q", cfg.SIPRegistrationStorePath)
+	}
+	if cfg.RTPPortMin != 40000 || cfg.RTPPortMax != 40100 {
+		t.Fatalf("expected standalone RTP range 40000-40100, got %d-%d", cfg.RTPPortMin, cfg.RTPPortMax)
+	}
+	if cfg.WebRTCICEUDPPort != 0 {
+		t.Fatalf("expected standalone ICE UDP port 0, got %d", cfg.WebRTCICEUDPPort)
+	}
+	if len(cfg.WebRTCSTUNServers) != 1 || cfg.WebRTCSTUNServers[0] != DefaultSTUNServer {
+		t.Fatalf("expected default STUN server %q, got %+v", DefaultSTUNServer, cfg.WebRTCSTUNServers)
+	}
+}

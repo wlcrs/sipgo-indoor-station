@@ -1,0 +1,6 @@
+/sipgo_indoor_station/sipgo-indoor-station
+*.tmp
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
