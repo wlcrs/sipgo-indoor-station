@@ -17,8 +17,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.camera import WebRTCError
+from homeassistant.config_entries import SOURCE_HASSIO
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.entity_component import EntityComponent
+from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from custom_components.sipgo_indoor_station.const import CONF_NAME, CONF_URL, DOMAIN
 
@@ -372,6 +375,62 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
         door_sock.close()
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=3)
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_hassio_discovery_config_flow(hass: HomeAssistant) -> None:
+    """Verify Supervisor discovery triggers hassio_confirm and creates the entry."""
+    binary = Path(os.environ.get("SIPGO_BINARY", str(DEFAULT_BINARY)))
+    http_port = _free_port(socket.SOCK_STREAM)
+    sip_port = _free_port(socket.SOCK_DGRAM)
+    proc = subprocess.Popen(
+        [str(binary)],
+        env={
+            **os.environ,
+            "LISTEN_ADDRESS": "127.0.0.1",
+            "LOCAL_ADDRESS": "127.0.0.1",
+            "SIP_PORT": str(sip_port),
+            "HTTP_PORT": str(http_port),
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    base_url = f"http://127.0.0.1:{http_port}"
+    try:
+        await _wait_for_http_ready(base_url)
+
+        discovery_info = HassioServiceInfo(
+            config={"host": "127.0.0.1", "port": http_port, "username": "8001"},
+            name="SIPGo Indoor Station",
+            slug="sipgo_indoor_station",
+            uuid="test-uuid-1",
+        )
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_HASSIO},
+            data=discovery_info,
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "hassio_confirm"
+
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={CONF_NAME: "Front Door"},
+        )
+        assert result2["type"] is FlowResultType.CREATE_ENTRY
+        assert result2["title"] == "Front Door"
+        assert result2["data"] == {CONF_URL: base_url, CONF_NAME: "Front Door"}
+
+        await hass.async_block_till_done()
+        await hass.config_entries.async_unload(result2["result"].entry_id)
+        await hass.async_block_till_done()
+    finally:
         proc.terminate()
         try:
             proc.wait(timeout=3)

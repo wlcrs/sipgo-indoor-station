@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"sipgo-indoor-station/internal/config"
+	"sipgo-indoor-station/internal/discovery"
 	"sipgo-indoor-station/internal/events"
 	"sipgo-indoor-station/internal/httpapi"
 	"sipgo-indoor-station/internal/media"
@@ -68,6 +69,8 @@ func main() {
 	defer func() { _ = sipSrv.Close() }()
 
 	httpSrv := httpapi.New(cfg, eventBus, sipSrv)
+	announcer := discovery.NewSupervisorAnnouncer(cfg.HTTPPort)
+	eventBus.Subscribe(announcer.HandleEvent)
 
 	for _, reg := range regs.Active() {
 		eventBus.Publish(events.New("registration_success", "", map[string]any{

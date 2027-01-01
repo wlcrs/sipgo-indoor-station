@@ -10,6 +10,9 @@ startup: services
 boot: auto
 init: false
 host_network: false
+hassio_api: true
+discovery:
+  - sipgo_indoor_station
 ingress: true
 ingress_port: 8080
 panel_icon: mdi:doorbell-video

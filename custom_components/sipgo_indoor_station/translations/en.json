@@ -7,13 +7,21 @@
           "url": "App URL",
           "name": "Doorbell name"
         }
+      },
+      "hassio_confirm": {
+        "title": "Discovered SIPGo Indoor Station",
+        "description": "A doorbell ({username}) registered with SIPGo Indoor Station at {url}. Add it to Home Assistant?",
+        "data": {
+          "name": "Doorbell name"
+        }
       }
     },
     "error": {
       "cannot_connect": "Unable to reach sipgo-indoor-station at that URL."
     },
     "abort": {
-      "already_configured": "This SIPGo Indoor Station instance is already configured."
+      "already_configured": "This SIPGo Indoor Station instance is already configured.",
+      "cannot_connect": "Unable to reach the discovered sipgo-indoor-station app."
     }
   },
   "entity": {
