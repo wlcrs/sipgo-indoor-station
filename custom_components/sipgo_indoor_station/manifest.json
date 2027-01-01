@@ -1,6 +1,10 @@
 {
   "domain": "sipgo_indoor_station",
   "name": "SIPGo Indoor Station",
+  "categories": [
+    "security_safety.doorbells_intercoms",
+    "security_safety.cameras"
+  ],
   "codeowners": ["@wlcrs"],
   "config_flow": true,
   "documentation": "https://github.com/wlcrs/sipgo-indoor-station",

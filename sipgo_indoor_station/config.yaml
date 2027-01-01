@@ -1,6 +1,6 @@
 name: SIPGo Indoor Station
 slug: sipgo_indoor_station
-description: Pure-Go SIP/WebRTC audio bridge (PCMU/PCMA passthrough) for SIP door stations
+description: Pure-Go SIP/WebRTC audio/video bridge (PCMU/PCMA + H.264 passthrough) for SIP door stations
 version: 0.1.0
 arch:
   - amd64
