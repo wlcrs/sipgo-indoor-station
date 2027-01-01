@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.4] - 2027-01-01
+
+### App
+- Fixed `"another WebRTC peer is already connected"` when switching from a Lovelace live preview to the camera popup / two-way talk by allowing seamless WebRTC peer takeover while keeping doorbell RTP sockets alive.
+- Migrated SIP call signaling to `sipgo.DialogUA` and `sipgo.DialogServerSession` (`Respond`, `RespondSDP`, `ReadAck`, `ReadBye`, `Bye`), keyed active calls by full RFC 3261 dialog ID, and wired `slog` and unhandled-response logging directly into `sipgo`.
+- Fixed SIP dialog edge cases: prevent racing on `Dialog.InviteResponse` during fast answer/reject, remove rejected calls from the registry after `486` completes, prevent duplicate `BYE`s on concurrent hangup, clean up media/state on `RespondSDP` failure, and return `481` for unknown/mismatched `BYE` dialogs and unmatched `CANCEL`s (`500` for invalid `BYE` CSeq).
+
+### Integration
+- No integration changes.
+
 ## [0.1.3] - 2027-01-01
 
 ### App

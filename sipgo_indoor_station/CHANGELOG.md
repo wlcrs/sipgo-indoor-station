@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.4] - 2027-01-01
+
+### Fixed
+- Allow seamless WebRTC peer takeover when moving from a Lovelace preview to the camera popup / two-way talk (fixes `"another WebRTC peer is already connected"`).
+- Prevent racing on `Dialog.InviteResponse` during fast answer/reject, clean up rejected calls after `486` completes, prevent duplicate `BYE`s on concurrent hangup, and clean up media/state when `RespondSDP` fails.
+- Return `481 Call/Transaction Does Not Exist` for unknown/mismatched `BYE` dialogs and unmatched `CANCEL`s (`500` for invalid `BYE` CSeq).
+
+### Changed
+- Migrate SIP call signaling to `sipgo.DialogUA` and `sipgo.DialogServerSession`, key active calls by full RFC 3261 dialog ID, use typed `Content-Type` / `sip.Status*` / `RegisteredMethods()` helpers, and wire `slog` and debug unhandled-response handling into `sipgo`.
+
 ## [0.1.3] - 2027-01-01
 
 ### Fixed
