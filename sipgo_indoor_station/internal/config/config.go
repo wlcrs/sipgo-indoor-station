@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	Version              = "0.1.0"
+	Version              = "0.1.1"
 	DefaultHAOptionsPath = "/data/options.json"
 	DefaultSTUNServer    = "stun:stun.l.google.com:19302"
 )
