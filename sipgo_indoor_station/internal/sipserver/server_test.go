@@ -196,3 +196,221 @@ func TestDahuaRegisterOverUDP(t *testing.T) {
 		t.Fatal("expected user 8001 to be stored in registry")
 	}
 }
+
+func TestSIPDialogEdgeCases(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sipPort := pc.LocalAddr().(*net.UDPAddr).Port
+	_ = pc.Close()
+
+	cfg := config.Config{
+		ListenAddress:           "127.0.0.1",
+		LocalAddress:            "127.0.0.1",
+		SIPPort:                 sipPort,
+		SIPRealm:                "127.0.0.1",
+		SIPNonceTTL:             300,
+		SIPRegistrationTTL:      3600,
+		SIPRejectResponseCode:   486,
+		SIPRejectResponseReason: "Busy Here",
+		SIPUsers: map[string]config.SipUser{
+			"8001": {Username: "8001", Password: "secret", Realm: "127.0.0.1"},
+		},
+	}
+
+	bus := events.NewBus()
+	regs := registration.NewRegistry(3600, "")
+	ports := media.NewPortAllocator(45100, 45110)
+	srv, err := New(cfg, regs, bus, ports, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Start(ctx) }()
+	time.Sleep(150 * time.Millisecond)
+
+	conn, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: sipPort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	localPort := conn.LocalAddr().(*net.UDPAddr).Port
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buf := make([]byte, 4096)
+
+	sendRecv := func(msg string) string {
+		t.Helper()
+		if _, err := conn.Write([]byte(msg)); err != nil {
+			t.Fatal(err)
+		}
+		n, err := conn.Read(buf)
+		if err != nil {
+			t.Fatalf("read failed for %q: %v", strings.Split(msg, "\r\n")[0], err)
+		}
+		return string(buf[:n])
+	}
+
+	reqURI := fmt.Sprintf("sip:127.0.0.1:%d", sipPort)
+
+	// OPTIONS returns Allow derived from RegisteredMethods().
+	opts := sendRecv(strings.Join([]string{
+		"OPTIONS " + reqURI + " SIP/2.0",
+		"Call-ID: opts-1",
+		"Content-Length: 0",
+		"CSeq: 1 OPTIONS",
+		fmt.Sprintf("From: <sip:8001@127.0.0.1:%d>;tag=otag1", sipPort),
+		"Max-Forwards: 70",
+		fmt.Sprintf("To: <sip:8001@127.0.0.1:%d>", sipPort),
+		fmt.Sprintf("Via: SIP/2.0/UDP 127.0.0.1:%d;rport;branch=z9hG4bKopt1", localPort),
+		"", "",
+	}, "\r\n"))
+	if !strings.Contains(opts, "200 OK") || !strings.Contains(opts, "Allow: ACK, BYE, CANCEL, INVITE, OPTIONS, REGISTER") {
+		t.Fatalf("unexpected OPTIONS response:\n%s", opts)
+	}
+
+	// Unmatched BYE returns 481.
+	byeUnknown := sendRecv(strings.Join([]string{
+		"BYE " + reqURI + " SIP/2.0",
+		"Call-ID: no-such-call",
+		"Content-Length: 0",
+		"CSeq: 2 BYE",
+		fmt.Sprintf("From: <sip:8001@127.0.0.1:%d>;tag=ftag", sipPort),
+		"Max-Forwards: 70",
+		fmt.Sprintf("To: <sip:door@127.0.0.1:%d>;tag=ttag", sipPort),
+		fmt.Sprintf("Via: SIP/2.0/UDP 127.0.0.1:%d;rport;branch=z9hG4bKbye0", localPort),
+		"", "",
+	}, "\r\n"))
+	if !strings.Contains(byeUnknown, "481 ") {
+		t.Fatalf("expected 481 for unknown BYE, got:\n%s", byeUnknown)
+	}
+
+	// Unmatched CANCEL returns 481.
+	cancelUnknown := sendRecv(strings.Join([]string{
+		"CANCEL " + reqURI + " SIP/2.0",
+		"Call-ID: no-such-call",
+		"Content-Length: 0",
+		"CSeq: 1 CANCEL",
+		fmt.Sprintf("From: <sip:8001@127.0.0.1:%d>;tag=ftag", sipPort),
+		"Max-Forwards: 70",
+		fmt.Sprintf("To: <sip:door@127.0.0.1:%d>", sipPort),
+		fmt.Sprintf("Via: SIP/2.0/UDP 127.0.0.1:%d;rport;branch=z9hG4bKcan0", localPort),
+		"", "",
+	}, "\r\n"))
+	if !strings.Contains(cancelUnknown, "481 ") {
+		t.Fatalf("expected 481 for unmatched CANCEL, got:\n%s", cancelUnknown)
+	}
+
+	// Register caller so INVITE is authorized.
+	ttl := 3600
+	regs.Register("8001", fmt.Sprintf("sip:8001@127.0.0.1:%d", localPort), "127.0.0.1", localPort, "Dahua", &ttl)
+
+	sdp := strings.Join([]string{
+		"v=0",
+		"o=- 1 1 IN IP4 127.0.0.1",
+		"s=Dahua",
+		"c=IN IP4 127.0.0.1",
+		"t=0 0",
+		"m=audio 20000 RTP/AVP 0",
+		"a=rtpmap:0 PCMU/8000",
+		"a=sendrecv",
+		"",
+	}, "\r\n")
+	if _, err := conn.Write([]byte(strings.Join([]string{
+		"INVITE " + reqURI + " SIP/2.0",
+		"Call-ID: edge-call-1",
+		fmt.Sprintf("Contact: <sip:8001@127.0.0.1:%d>", localPort),
+		"Content-Type: application/sdp",
+		fmt.Sprintf("Content-Length: %d", len(sdp)),
+		"CSeq: 1 INVITE",
+		fmt.Sprintf("From: <sip:8001@127.0.0.1:%d>;tag=invtag1", sipPort),
+		"Max-Forwards: 70",
+		fmt.Sprintf("To: <sip:door@127.0.0.1:%d>", sipPort),
+		fmt.Sprintf("Via: SIP/2.0/UDP 127.0.0.1:%d;rport;branch=z9hG4bKinv1", localPort),
+		"",
+		sdp,
+	}, "\r\n"))); err != nil {
+		t.Fatal(err)
+	}
+
+	var toTag string
+	for toTag == "" {
+		n, err := conn.Read(buf)
+		if err != nil {
+			t.Fatalf("read 180: %v", err)
+		}
+		msg := string(buf[:n])
+		if strings.Contains(msg, "180 Ringing") {
+			for _, line := range strings.Split(msg, "\r\n") {
+				if strings.HasPrefix(strings.ToLower(line), "to:") && strings.Contains(line, "tag=") {
+					toTag = strings.Split(strings.Split(line, "tag=")[1], ";")[0]
+				}
+			}
+		}
+	}
+
+	// Wait for the call to be published after 180 Ringing completes.
+	callReady := time.Now().Add(2 * time.Second)
+	for srv.calls.Current() == nil {
+		if time.Now().After(callReady) {
+			t.Fatal("timed out waiting for active call in registry")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// BYE with wrong To-tag returns 481 and does NOT remove the active call.
+	wrongTagBye := sendRecv(strings.Join([]string{
+		"BYE " + reqURI + " SIP/2.0",
+		"Call-ID: edge-call-1",
+		"Content-Length: 0",
+		"CSeq: 2 BYE",
+		fmt.Sprintf("From: <sip:8001@127.0.0.1:%d>;tag=invtag1", sipPort),
+		"Max-Forwards: 70",
+		fmt.Sprintf("To: <sip:door@127.0.0.1:%d>;tag=wrongtag", sipPort),
+		fmt.Sprintf("Via: SIP/2.0/UDP 127.0.0.1:%d;rport;branch=z9hG4bKbye1", localPort),
+		"", "",
+	}, "\r\n"))
+	if !strings.Contains(wrongTagBye, "481 ") {
+		t.Fatalf("expected 481 for mismatched To-tag BYE, got:\n%s", wrongTagBye)
+	}
+	if srv.calls.Current() == nil {
+		t.Fatal("expected active call to remain after mismatched BYE")
+	}
+
+	// Reject call, send ACK for 486, confirm session is removed from registry.
+	ok, err := srv.RejectCurrentCall()
+	if err != nil || !ok {
+		t.Fatalf("RejectCurrentCall failed: ok=%v err=%v", ok, err)
+	}
+	n, err := conn.Read(buf)
+	if err != nil {
+		t.Fatalf("read 486: %v", err)
+	}
+	if !strings.Contains(string(buf[:n]), "486 Busy Here") {
+		t.Fatalf("expected 486 Busy Here, got:\n%s", string(buf[:n]))
+	}
+	if _, err := conn.Write([]byte(strings.Join([]string{
+		"ACK " + reqURI + " SIP/2.0",
+		"Call-ID: edge-call-1",
+		"Content-Length: 0",
+		"CSeq: 1 ACK",
+		fmt.Sprintf("From: <sip:8001@127.0.0.1:%d>;tag=invtag1", sipPort),
+		"Max-Forwards: 70",
+		fmt.Sprintf("To: <sip:door@127.0.0.1:%d>;tag=%s", sipPort, toTag),
+		fmt.Sprintf("Via: SIP/2.0/UDP 127.0.0.1:%d;rport;branch=z9hG4bKinv1", localPort),
+		"", "",
+	}, "\r\n"))); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if srv.calls.Current() == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("expected rejected call to be removed from registry")
+}

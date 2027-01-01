@@ -2,12 +2,12 @@ package sipserver
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,12 +31,12 @@ func RedactSIPText(text string) string {
 // MediaFactory creates a MediaSession for an answered SIP call.
 type MediaFactory func(session *CallSession) (MediaSession, error)
 
-// Server wraps a sipgo UserAgent, Server, and Client for door-station SIP signaling.
+// Server wraps a sipgo UserAgent, Server, and DialogUA for door-station SIP signaling.
 type Server struct {
 	cfg           config.Config
 	ua            *sipgo.UserAgent
 	srv           *sipgo.Server
-	client        *sipgo.Client
+	dialogUA      *sipgo.DialogUA
 	registrations *registration.Registry
 	calls         *CallRegistry
 	nonces        *NonceStore
@@ -53,8 +53,18 @@ func New(
 	ports *media.PortAllocator,
 	mediaFactory MediaFactory,
 ) (*Server, error) {
+	logger := slog.Default()
 	uaOpts := []sipgo.UserAgentOption{
 		sipgo.WithUserAgent("sipgo-indoor-station/" + config.Version),
+		sipgo.WithUserAgentTransportLayerOptions(
+			sip.WithTransportLayerLogger(logger.With("caller", "TransportLayer")),
+		),
+		sipgo.WithUserAgentTransactionLayerOptions(
+			sip.WithTransactionLayerLogger(logger.With("caller", "TransactionLayer")),
+			sip.WithTransactionLayerUnhandledResponseHandler(func(r *sip.Response) {
+				slog.Debug("sip_unhandled_response", "msg", r.Short())
+			}),
+		),
 	}
 	if cfg.LocalAddress != "" {
 		uaOpts = append(uaOpts, sipgo.WithUserAgentHostname(cfg.LocalAddress))
@@ -63,22 +73,34 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("create sipgo ua: %w", err)
 	}
-	srv, err := sipgo.NewServer(ua)
+	srv, err := sipgo.NewServer(ua, sipgo.WithServerLogger(logger.With("caller", "Server")))
 	if err != nil {
 		_ = ua.Close()
 		return nil, fmt.Errorf("create sipgo server: %w", err)
 	}
-	client, err := sipgo.NewClient(ua)
+	client, err := sipgo.NewClient(ua, sipgo.WithClientLogger(logger.With("caller", "Client")))
 	if err != nil {
 		_ = ua.Close()
 		return nil, fmt.Errorf("create sipgo client: %w", err)
+	}
+
+	dialogUA := &sipgo.DialogUA{
+		Client: client,
+		ContactHDR: sip.ContactHeader{
+			Address: sip.Uri{
+				User: "sipgo_indoor_station",
+				Host: cfg.AdvertisedAddress(),
+				Port: cfg.SIPPort,
+			},
+		},
+		RewriteContact: true,
 	}
 
 	s := &Server{
 		cfg:           cfg,
 		ua:            ua,
 		srv:           srv,
-		client:        client,
+		dialogUA:      dialogUA,
 		registrations: regs,
 		calls:         NewCallRegistry(),
 		nonces:        NewNonceStore(time.Duration(cfg.SIPNonceTTL) * time.Second),
@@ -130,10 +152,16 @@ func (s *Server) registerHandlers() {
 	s.srv.OnBye(s.handleBye)
 	s.srv.OnCancel(s.handleCancel)
 	s.srv.OnNoRoute(func(req *sip.Request, tx sip.ServerTransaction) {
-		res := sip.NewResponseFromRequest(req, 405, "Method Not Allowed", nil)
-		res.AppendHeader(sip.NewHeader("Allow", "REGISTER, OPTIONS, INVITE, ACK, BYE, CANCEL"))
+		res := sip.NewResponseFromRequest(req, sip.StatusMethodNotAllowed, "Method Not Allowed", nil)
+		res.AppendHeader(sip.NewHeader("Allow", s.allowHeader()))
 		s.respond(tx, res)
 	})
+}
+
+func (s *Server) allowHeader() string {
+	methods := s.srv.RegisteredMethods()
+	slices.Sort(methods)
+	return strings.Join(methods, ", ")
 }
 
 func (s *Server) handleRegister(req *sip.Request, tx sip.ServerTransaction) {
@@ -177,13 +205,13 @@ func (s *Server) handleRegister(req *sip.Request, tx sip.ServerTransaction) {
 			"auth_uri", params["uri"],
 			"request_uri", req.Recipient.String(),
 		)
-		s.respond(tx, sip.NewResponseFromRequest(req, 403, "Forbidden", nil))
+		s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusForbidden, "Forbidden", nil))
 		return
 	}
 
 	contact := req.Contact()
 	if contact == nil {
-		s.respond(tx, sip.NewResponseFromRequest(req, 400, "Bad Request", nil))
+		s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusBadRequest, "Bad Request", nil))
 		return
 	}
 	contactURI := contact.Address.String()
@@ -214,7 +242,7 @@ func (s *Server) handleRegister(req *sip.Request, tx sip.ServerTransaction) {
 		})
 	}
 
-	res := sip.NewResponseFromRequest(req, 200, "OK", nil)
+	res := sip.NewResponseFromRequest(req, sip.StatusOK, "OK", nil)
 	replyContact := contact.Clone()
 	if replyContact.Params == nil {
 		replyContact.Params = sip.NewParams()
@@ -228,14 +256,14 @@ func (s *Server) handleRegister(req *sip.Request, tx sip.ServerTransaction) {
 
 func (s *Server) sendUnauthorized(req *sip.Request, tx sip.ServerTransaction, stale bool) {
 	nonce := s.nonces.Generate()
-	res := sip.NewResponseFromRequest(req, 401, "Unauthorized", nil)
+	res := sip.NewResponseFromRequest(req, sip.StatusUnauthorized, "Unauthorized", nil)
 	res.AppendHeader(sip.NewHeader("WWW-Authenticate", BuildWWWAuthenticate(s.cfg.SIPRealm, nonce, stale)))
 	s.respond(tx, res)
 }
 
 func (s *Server) handleOptions(req *sip.Request, tx sip.ServerTransaction) {
-	res := sip.NewResponseFromRequest(req, 200, "OK", nil)
-	res.AppendHeader(sip.NewHeader("Allow", "REGISTER, OPTIONS, INVITE, ACK, BYE, CANCEL"))
+	res := sip.NewResponseFromRequest(req, sip.StatusOK, "OK", nil)
+	res.AppendHeader(sip.NewHeader("Allow", s.allowHeader()))
 	s.respond(tx, res)
 }
 
@@ -247,48 +275,50 @@ func (s *Server) handleInvite(req *sip.Request, tx sip.ServerTransaction) {
 		callID = h.Value()
 	}
 	cseqStr := ""
-	var cseqNum uint32
 	if h := req.CSeq(); h != nil {
 		cseqStr = h.Value()
-		cseqNum = h.SeqNo
 	}
 
-	if existing := s.calls.Get(callID); existing != nil && existing.InviteCSeq == cseqStr && existing.InviteSource == req.Source() {
+	if existing := s.calls.FindByCallID(callID); existing != nil && existing.InviteCSeq == cseqStr && existing.InviteSource == req.Source() {
 		slog.Info("invite_retransmission", "call_id", callID, "state", existing.CurrentState())
-		existing.mu.Lock()
-		lastResp := existing.LastFinalResp
-		existing.mu.Unlock()
-		if lastResp != nil {
-			s.respond(tx, lastResp)
-		} else if existing.CurrentState() == "ringing" {
-			s.respond(tx, s.responseForCall(existing, 180, "Ringing", nil, ""))
-		}
 		return
 	}
 
 	srcIP, srcPort := splitHostPort(req.Source())
 	if s.registrations.FindBySource(srcIP, srcPort) == nil {
-		s.respond(tx, sip.NewResponseFromRequest(req, 403, "Forbidden", nil))
+		s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusForbidden, "Forbidden", nil))
 		return
 	}
 
-	ct := strings.ToLower(strings.TrimSpace(headerValue(req, "Content-Type")))
+	ct := ""
+	if h := req.ContentType(); h != nil {
+		ct, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(h.Value())), ";")
+		ct = strings.TrimSpace(ct)
+	}
 	if ct != "application/sdp" {
-		s.respond(tx, sip.NewResponseFromRequest(req, 488, "Not Acceptable Here", nil))
+		s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusNotAcceptableHere, "Not Acceptable Here", nil))
 		return
 	}
 
 	offer := media.ParseSDP(string(req.Body()))
 	codec, pt, ok := media.SelectAudioCodec(offer)
 	if !ok || offer.RemoteIP == "" || offer.AudioPort == 0 {
-		s.respond(tx, sip.NewResponseFromRequest(req, 488, "Not Acceptable Here", nil))
+		s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusNotAcceptableHere, "Not Acceptable Here", nil))
+		return
+	}
+
+	dialog, err := s.dialogUA.ReadInvite(req, tx)
+	if err != nil {
+		slog.Warn("dialog_read_invite_failed", "call_id", callID, "error", err)
+		s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusBadRequest, "Bad Request", nil))
 		return
 	}
 
 	localPort, err := s.ports.Allocate(s.cfg.ListenAddress)
 	if err != nil {
 		slog.Error("rtp_port_alloc_failed", "call_id", callID, "error", err)
-		s.respond(tx, sip.NewResponseFromRequest(req, 503, "Service Unavailable", nil))
+		_ = dialog.Respond(sip.StatusServiceUnavailable, "Service Unavailable", nil)
+		_ = dialog.Close()
 		return
 	}
 
@@ -303,18 +333,9 @@ func (s *Server) handleInvite(req *sip.Request, tx sip.ServerTransaction) {
 		}
 	}
 
-	remoteTarget := req.Recipient.String()
-	if c := req.Contact(); c != nil {
-		remoteTarget = c.Address.String()
-	}
-
-	session := newCallSession(callID)
-	session.InviteRequest = req
-	session.InviteTx = tx
+	session := newCallSession(callID, dialog)
 	session.InviteSource = req.Source()
 	session.InviteCSeq = cseqStr
-	session.RemoteTargetURI = remoteTarget
-	session.LocalToTag = randomHex(8)
 	session.LocalRTPPort = localPort
 	session.RemoteIP = offer.RemoteIP
 	session.RemotePort = offer.AudioPort
@@ -329,8 +350,21 @@ func (s *Server) handleInvite(req *sip.Request, tx sip.ServerTransaction) {
 		session.VideoFMTP = videoSel.FMTP
 	}
 	session.Offer = offer
-	session.LocalCSeq = cseqNum + 1
 
+	if err := dialog.Respond(sip.StatusTrying, "Trying", nil); err != nil {
+		slog.Warn("sip_100_failed", "call_id", callID, "error", err)
+	}
+	if err := dialog.Respond(sip.StatusRinging, "Ringing", nil); err != nil {
+		slog.Warn("sip_180_failed", "call_id", callID, "error", err)
+	}
+	if dialog.Context().Err() != nil {
+		s.cleanupMedia(session)
+		_ = dialog.Close()
+		return
+	}
+
+	// Publish the session only after 100/180 finish so no concurrent Respond/RespondSDP
+	// races with sipgo writing Dialog.InviteResponse.
 	s.calls.Add(session)
 	slog.Info(
 		"call_media_selected",
@@ -346,19 +380,6 @@ func (s *Server) handleInvite(req *sip.Request, tx sip.ServerTransaction) {
 		"remote_video_rtp", fmt.Sprintf("%s:%d", offer.VideoRemoteIP, offer.VideoPort),
 	)
 
-	tx.OnCancel(func(_ *sip.Request) {
-		if session.CurrentState() == "ringing" {
-			session.Transition("cancelled")
-			s.calls.Remove(session.CallID)
-			s.cleanupMedia(session)
-			s.emit("call_cancelled", session.CallID, nil)
-			session.Finish()
-		}
-	})
-
-	s.respond(tx, sip.NewResponseFromRequest(req, 100, "Trying", nil))
-	s.respond(tx, s.responseForCall(session, 180, "Ringing", nil, ""))
-
 	s.emit("incoming_call", callID, map[string]any{
 		"remote_ip":                   offer.RemoteIP,
 		"remote_port":                 offer.AudioPort,
@@ -366,71 +387,76 @@ func (s *Server) handleInvite(req *sip.Request, tx sip.ServerTransaction) {
 		"selected_audio_payload_type": pt,
 	})
 
-	// Keep the handler alive until the call is answered, rejected, or cancelled
-	// so sipgo does not prematurely terminate the server transaction.
+	// Keep the handler alive until the dialog ends, is cancelled, or is explicitly finished
+	// so sipgo does not prematurely terminate the INVITE server transaction.
 	select {
 	case <-session.done:
-	case <-tx.Done():
-		if session.CurrentState() == "ringing" {
-			session.Transition("cancelled")
-			s.calls.Remove(session.CallID)
+	case <-dialog.Context().Done():
+		if session.TransitionIf("ringing", "cancelled") {
+			s.calls.Remove(session.DialogID)
 			s.cleanupMedia(session)
 			s.emit("call_cancelled", session.CallID, nil)
 		}
 	}
 }
 
-func (s *Server) handleAck(req *sip.Request, _ sip.ServerTransaction) {
-	callID := ""
-	if h := req.CallID(); h != nil {
-		callID = h.Value()
+func (s *Server) handleAck(req *sip.Request, tx sip.ServerTransaction) {
+	dialogID, err := sip.DialogIDFromRequestUAS(req)
+	if err != nil {
+		return
 	}
-	session := s.calls.Get(callID)
+	session := s.calls.Get(dialogID)
 	if session == nil {
 		return
 	}
 	switch session.CurrentState() {
-	case "answered_waiting_ack":
-		session.Transition("confirmed")
-		s.emit("call_confirmed", session.CallID, nil)
-	case "rejected":
-		session.Transition("ended")
-		s.calls.Remove(session.CallID)
-		session.Finish()
-		slog.Info("rejected_call_ack", "call_id", session.CallID)
+	case "answered_waiting_ack", "terminating":
+		if err := session.Dialog.ReadAck(req, tx); err != nil {
+			slog.Warn("dialog_read_ack_failed", "call_id", session.CallID, "error", err)
+			return
+		}
+		if session.TransitionIf("answered_waiting_ack", "confirmed") {
+			s.emit("call_confirmed", session.CallID, nil)
+		}
 	}
 }
 
 func (s *Server) handleBye(req *sip.Request, tx sip.ServerTransaction) {
-	callID := ""
-	if h := req.CallID(); h != nil {
-		callID = h.Value()
+	dialogID, err := sip.DialogIDFromRequestUAS(req)
+	if err != nil {
+		s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusCallTransactionDoesNotExists, "Call/Transaction Does Not Exist", nil))
+		return
 	}
-	if session := s.calls.Remove(callID); session != nil {
+	session := s.calls.Get(dialogID)
+	if session == nil {
+		s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusCallTransactionDoesNotExists, "Call/Transaction Does Not Exist", nil))
+		return
+	}
+	if err := session.Dialog.ReadBye(req, tx); err != nil {
+		slog.Warn("dialog_read_bye_failed", "call_id", session.CallID, "error", err)
+		if errors.Is(err, sipgo.ErrDialogInvalidCseq) {
+			s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusInternalServerError, "Server Internal Error", nil))
+		} else {
+			s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusCallTransactionDoesNotExists, "Call/Transaction Does Not Exist", nil))
+		}
+		return
+	}
+	if s.calls.Remove(dialogID) != nil {
 		session.Transition("ended")
 		s.cleanupMedia(session)
-		s.emit("call_ended", session.CallID, nil)
 		session.Finish()
+		s.emit("call_ended", session.CallID, nil)
 	}
-	s.respond(tx, sip.NewResponseFromRequest(req, 200, "OK", nil))
 }
 
 func (s *Server) handleCancel(req *sip.Request, tx sip.ServerTransaction) {
-	callID := ""
-	if h := req.CallID(); h != nil {
-		callID = h.Value()
-	}
-	if session := s.calls.Get(callID); session != nil && session.CurrentState() == "ringing" {
-		session.Transition("cancelled")
-		s.calls.Remove(session.CallID)
-		s.cleanupMedia(session)
-		s.emit("call_cancelled", session.CallID, nil)
-		session.Finish()
-	}
-	s.respond(tx, sip.NewResponseFromRequest(req, 200, "OK", nil))
+	// Matching CANCELs are handled by sipgo's TransactionLayer via tx.OnCancel
+	// (200 OK + 487 Request Terminated). Reaching OnCancel means no pending INVITE
+	// transaction matched this CANCEL.
+	s.respond(tx, sip.NewResponseFromRequest(req, sip.StatusCallTransactionDoesNotExists, "Call/Transaction Does Not Exist", nil))
 }
 
-// AnswerCurrentCall answers the active ringing call with an SDP offer/answer and prepares WebRTC media.
+// AnswerCurrentCall answers the active ringing call using DialogServerSession.RespondSDP.
 func (s *Server) AnswerCurrentCall() (bool, error) {
 	session := s.calls.Current()
 	if session == nil || session.CurrentState() != "ringing" {
@@ -479,15 +505,31 @@ func (s *Server) AnswerCurrentCall() (bool, error) {
 	session.SDPAnswer = sdpAnswer
 	session.mu.Unlock()
 
-	res := s.responseForCall(session, 200, "OK", []byte(sdpAnswer), "application/sdp")
-	res.AppendHeader(sip.NewHeader("Contact", s.serverContactHeader()))
-	session.mu.Lock()
-	session.LastFinalResp = res
-	session.mu.Unlock()
-
-	s.respond(session.InviteTx, res)
-	session.Transition("answered_waiting_ack")
-	session.Finish()
+	if !session.TransitionIf("ringing", "answered_waiting_ack") {
+		s.cleanupMedia(session)
+		slog.Info("answer_current_call_ignored", "reason", "call_no_longer_ringing", "call_id", session.CallID)
+		s.emit("command_rejected", session.CallID, map[string]any{"command": "answer", "reason": "no_ringing_call"})
+		return false, nil
+	}
+	// RespondSDP retransmits 200 OK per RFC 6026 until ACK is read by Dialog.ReadAck.
+	go func() {
+		if err := session.Dialog.RespondSDP([]byte(sdpAnswer)); err != nil {
+			slog.Warn("dialog_respond_sdp_failed", "call_id", session.CallID, "error", err)
+			if s.calls.Remove(session.DialogID) != nil {
+				nextState := "ended"
+				eventName := "call_ended"
+				if errors.Is(err, sip.ErrTransactionCanceled) || session.Dialog.Context().Err() != nil {
+					nextState = "cancelled"
+					eventName = "call_cancelled"
+				}
+				session.Transition(nextState)
+				s.cleanupMedia(session)
+				_ = session.Dialog.Close()
+				session.Finish()
+				s.emit(eventName, session.CallID, nil)
+			}
+		}
+	}()
 	s.emit("call_answered", session.CallID, nil)
 	return true, nil
 }
@@ -495,107 +537,46 @@ func (s *Server) AnswerCurrentCall() (bool, error) {
 // RejectCurrentCall rejects the active ringing call.
 func (s *Server) RejectCurrentCall() (bool, error) {
 	session := s.calls.Current()
-	if session == nil || session.CurrentState() != "ringing" {
+	if session == nil || !session.TransitionIf("ringing", "rejected") {
 		slog.Info("reject_current_call_ignored", "reason", "no_ringing_call")
 		s.emit("command_rejected", "", map[string]any{"command": "reject", "reason": "no_ringing_call"})
 		return false, nil
 	}
-	res := s.responseForCall(session, s.cfg.SIPRejectResponseCode, s.cfg.SIPRejectResponseReason, nil, "")
-	session.mu.Lock()
-	session.LastFinalResp = res
-	session.mu.Unlock()
 
-	s.respond(session.InviteTx, res)
-	session.Transition("rejected")
 	s.cleanupMedia(session)
-	session.Finish()
+	go func() {
+		if err := session.Dialog.Respond(s.cfg.SIPRejectResponseCode, s.cfg.SIPRejectResponseReason, nil); err != nil {
+			slog.Warn("dialog_reject_failed", "call_id", session.CallID, "error", err)
+		}
+		s.calls.Remove(session.DialogID)
+		_ = session.Dialog.Close()
+		session.Finish()
+	}()
 	s.emit("call_rejected", session.CallID, nil)
 	return true, nil
 }
 
-// HangupCurrentCall terminates the active call with a SIP BYE.
+// HangupCurrentCall terminates the active call via DialogServerSession.Bye.
 func (s *Server) HangupCurrentCall() (bool, error) {
 	session := s.calls.Current()
-	if session == nil {
-		slog.Info("hangup_current_call_ignored", "reason", "no_active_call")
-		s.emit("command_rejected", "", map[string]any{"command": "hangup", "reason": "no_active_call"})
-		return false, nil
-	}
-	st := session.CurrentState()
-	if st != "answered_waiting_ack" && st != "confirmed" {
+	if session == nil || (!session.TransitionIf("answered_waiting_ack", "terminating") && !session.TransitionIf("confirmed", "terminating")) {
 		slog.Info("hangup_current_call_ignored", "reason", "no_active_call")
 		s.emit("command_rejected", "", map[string]any{"command": "hangup", "reason": "no_active_call"})
 		return false, nil
 	}
 
-	if err := s.sendBye(session); err != nil {
-		slog.Warn("send_bye_failed", "call_id", session.CallID, "error", err)
+	byeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := session.Dialog.Bye(byeCtx); err != nil {
+		slog.Warn("dialog_bye_failed", "call_id", session.CallID, "error", err)
 	}
-	session.Transition("terminating")
-	s.calls.Remove(session.CallID)
-	s.cleanupMedia(session)
-	session.Finish()
-	s.emit("call_ended", session.CallID, nil)
+	if s.calls.Remove(session.DialogID) != nil {
+		s.cleanupMedia(session)
+		_ = session.Dialog.Close()
+		session.Finish()
+		s.emit("call_ended", session.CallID, nil)
+	}
 	return true, nil
-}
-
-func (s *Server) sendBye(session *CallSession) error {
-	var recipient sip.Uri
-	if err := sip.ParseUri(session.RemoteTargetURI, &recipient); err != nil {
-		return fmt.Errorf("parse remote target uri: %w", err)
-	}
-	bye := sip.NewRequest(sip.BYE, recipient)
-	bye.SetDestination(session.InviteSource)
-	bye.AppendHeader(sip.NewHeader("Max-Forwards", "70"))
-
-	// Local dialog identity becomes From in the outbound BYE.
-	if origTo := session.InviteRequest.To(); origTo != nil {
-		from := origTo.AsFrom()
-		if from.Params == nil {
-			from.Params = sip.NewParams()
-		}
-		if !from.Params.Has("tag") {
-			from.Params.Add("tag", session.LocalToTag)
-		}
-		bye.AppendHeader(&from)
-	}
-	if origFrom := session.InviteRequest.From(); origFrom != nil {
-		to := sip.ToHeader{
-			DisplayName: origFrom.DisplayName,
-			Address:     origFrom.Address,
-			Params:      origFrom.Params.Clone(),
-		}
-		bye.AppendHeader(&to)
-	}
-	if cid := session.InviteRequest.CallID(); cid != nil {
-		bye.AppendHeader(cid)
-	}
-	bye.AppendHeader(&sip.CSeqHeader{SeqNo: session.LocalCSeq, MethodName: sip.BYE})
-	bye.AppendHeader(sip.NewHeader("Contact", s.serverContactHeader()))
-	slog.Debug("sip_out", "dest", session.InviteSource, "message", RedactSIPText(bye.String()))
-	return s.client.WriteRequest(bye)
-}
-
-func (s *Server) responseForCall(session *CallSession, statusCode int, reason string, body []byte, contentType string) *sip.Response {
-	res := sip.NewResponseFromRequest(session.InviteRequest, statusCode, reason, body)
-	if to := res.To(); to != nil {
-		if to.Params == nil {
-			to.Params = sip.NewParams()
-		}
-		// sip.NewResponseFromRequest generates a random To tag per call;
-		// replace it so 180 Ringing, 200 OK, and outbound BYE share one dialog tag.
-		to.Params.Remove("tag")
-		to.Params.Add("tag", session.LocalToTag)
-	}
-	if contentType != "" {
-		ct := sip.ContentTypeHeader(contentType)
-		res.AppendHeader(&ct)
-	}
-	return res
-}
-
-func (s *Server) serverContactHeader() string {
-	return fmt.Sprintf("<sip:sipgo_indoor_station@%s:%d>", s.cfg.AdvertisedAddress(), s.cfg.SIPPort)
 }
 
 func (s *Server) cleanupMedia(session *CallSession) {
@@ -656,10 +637,4 @@ func splitHostPort(addr string) (string, int) {
 	}
 	port, _ := strconv.Atoi(portStr)
 	return host, port
-}
-
-func randomHex(nBytes int) string {
-	b := make([]byte, nBytes)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }

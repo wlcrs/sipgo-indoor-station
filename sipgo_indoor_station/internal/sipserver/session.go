@@ -1,16 +1,15 @@
 package sipserver
 
 import (
-	"context"
 	"log/slog"
 	"sync"
 
-	"github.com/emiago/sipgo/sip"
+	"github.com/emiago/sipgo"
 
 	"sipgo-indoor-station/internal/media"
 )
 
-// MediaSession abstracts a call's WebRTC audio bridge.
+// MediaSession abstracts a call's WebRTC audio/video bridge.
 type MediaSession interface {
 	Prepare() error
 	Close() error
@@ -20,17 +19,15 @@ type MediaSession interface {
 	ClosePeer() error
 }
 
-// CallSession tracks state and handles for one SIP call.
+// CallSession tracks state and media for one active sipgo DialogServerSession.
 type CallSession struct {
 	mu sync.Mutex
 
-	CallID          string
-	InviteRequest   *sip.Request
-	InviteTx        sip.ServerTransaction
-	InviteSource    string
-	InviteCSeq      string
-	RemoteTargetURI string
-	LocalToTag      string
+	CallID            string
+	DialogID          string
+	Dialog            *sipgo.DialogServerSession
+	InviteSource      string
+	InviteCSeq        string
 	LocalRTPPort      int
 	LocalVideoRTPPort int
 	RemoteIP          string
@@ -43,21 +40,25 @@ type CallSession struct {
 	VideoPayloadType  int
 	VideoFMTP         string
 	Offer             media.SDPOffer
-	SDPAnswer       string
-	LocalCSeq       uint32
-	State           string
-	Media           MediaSession
-	LastFinalResp   *sip.Response
+	SDPAnswer         string
+	State             string
+	Media             MediaSession
 
 	done     chan struct{}
 	doneOnce sync.Once
 }
 
-func newCallSession(callID string) *CallSession {
+func newCallSession(callID string, dialog *sipgo.DialogServerSession) *CallSession {
+	dialogID := callID
+	if dialog != nil && dialog.ID != "" {
+		dialogID = dialog.ID
+	}
 	return &CallSession{
-		CallID: callID,
-		State:  "ringing",
-		done:   make(chan struct{}),
+		CallID:   callID,
+		DialogID: dialogID,
+		Dialog:   dialog,
+		State:    "ringing",
+		done:     make(chan struct{}),
 	}
 }
 
@@ -68,6 +69,19 @@ func (s *CallSession) Transition(next string) {
 	s.State = next
 	s.mu.Unlock()
 	slog.Info("call_state", "call_id", s.CallID, "from", prev, "to", next)
+}
+
+// TransitionIf updates the call state only when the current state matches expected.
+func (s *CallSession) TransitionIf(expected, next string) bool {
+	s.mu.Lock()
+	if s.State != expected {
+		s.mu.Unlock()
+		return false
+	}
+	s.State = next
+	s.mu.Unlock()
+	slog.Info("call_state", "call_id", s.CallID, "from", expected, "to", next)
+	return true
 }
 
 // CurrentState returns the current state safely.
@@ -84,15 +98,7 @@ func (s *CallSession) Finish() {
 	})
 }
 
-// Wait blocks until Finish is called or ctx/tx completes.
-func (s *CallSession) Wait(ctx context.Context) {
-	select {
-	case <-s.done:
-	case <-ctx.Done():
-	}
-}
-
-// CallRegistry stores active SIP calls in insertion order.
+// CallRegistry stores active SIP calls keyed by RFC 3261 dialog ID in insertion order.
 type CallRegistry struct {
 	mu    sync.RWMutex
 	order []string
@@ -106,34 +112,55 @@ func NewCallRegistry() *CallRegistry {
 	}
 }
 
+func (r *CallRegistry) keyFor(s *CallSession) string {
+	if s.DialogID != "" {
+		return s.DialogID
+	}
+	return s.CallID
+}
+
 // Add inserts or replaces a call session.
 func (r *CallRegistry) Add(s *CallSession) {
+	key := r.keyFor(s)
 	r.mu.Lock()
-	if _, exists := r.calls[s.CallID]; !exists {
-		r.order = append(r.order, s.CallID)
+	if _, exists := r.calls[key]; !exists {
+		r.order = append(r.order, key)
 	}
-	r.calls[s.CallID] = s
+	r.calls[key] = s
 	r.mu.Unlock()
 }
 
-// Get returns a call by SIP Call-ID.
-func (r *CallRegistry) Get(callID string) *CallSession {
+// Get returns a call by SIP dialog ID.
+func (r *CallRegistry) Get(dialogID string) *CallSession {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.calls[callID]
+	return r.calls[dialogID]
 }
 
-// Remove deletes and returns a call by SIP Call-ID.
-func (r *CallRegistry) Remove(callID string) *CallSession {
+// FindByCallID returns the most recent call matching a SIP Call-ID.
+func (r *CallRegistry) FindByCallID(callID string) *CallSession {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for i := len(r.order) - 1; i >= 0; i-- {
+		s := r.calls[r.order[i]]
+		if s != nil && s.CallID == callID {
+			return s
+		}
+	}
+	return nil
+}
+
+// Remove deletes and returns a call by SIP dialog ID.
+func (r *CallRegistry) Remove(dialogID string) *CallSession {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s, ok := r.calls[callID]
+	s, ok := r.calls[dialogID]
 	if !ok {
 		return nil
 	}
-	delete(r.calls, callID)
+	delete(r.calls, dialogID)
 	for i, id := range r.order {
-		if id == callID {
+		if id == dialogID {
 			r.order = append(r.order[:i], r.order[i+1:]...)
 			break
 		}

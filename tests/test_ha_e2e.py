@@ -339,15 +339,26 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         assert camera_entity.camera_entity_capabilities.two_way_audio is True
 
         # 4. Hang up from Home Assistant button entity
-        await hass.services.async_call(
-            "button",
-            "press",
-            {"entity_id": "button.doorbell_hang_up"},
-            blocking=True,
+        hangup_task = asyncio.create_task(
+            hass.services.async_call(
+                "button",
+                "press",
+                {"entity_id": "button.doorbell_hang_up"},
+                blocking=True,
+            )
         )
         bye_msg = await asyncio.to_thread(_recv_sip, door_sock)
         assert bye_msg.startswith("BYE ")
         assert _extract_tag(bye_msg, "from") == to_tag
+        # Reply 200 OK to BYE so Dialog.Bye() completes immediately.
+        bye_headers = [
+            line
+            for line in bye_msg.split("\r\n")
+            if line.lower().startswith(("via:", "from:", "to:", "call-id:", "cseq:"))
+        ]
+        bye_ok = "\r\n".join(["SIP/2.0 200 OK", *bye_headers, "Content-Length: 0", "", ""])
+        door_sock.sendto(bye_ok.encode(), server_addr)
+        await hangup_task
         await _wait_for_state(hass, "binary_sensor.doorbell_in_call", "off")
         await _wait_for_state(hass, "sensor.doorbell_call_state", "ended")
         assert camera_entity.camera_entity_capabilities.two_way_audio is False
