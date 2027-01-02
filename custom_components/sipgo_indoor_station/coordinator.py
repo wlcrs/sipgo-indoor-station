@@ -13,6 +13,7 @@ import aiohttp
 from aiohttp import WSMsgType
 from webrtc_models import RTCIceServer
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -67,16 +68,25 @@ def extract_device_metadata(state_data: dict[str, Any]) -> dict[str, Any]:
 class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Tracks sipgo-indoor-station state via /api/ws with /api/state fallback polling."""
 
-    def __init__(self, hass: HomeAssistant, client: SipGoClient, device_name: str, entry_id: str) -> None:
+    config_entry: ConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: ConfigEntry,
+        client: SipGoClient,
+        device_name: str,
+    ) -> None:
         super().__init__(
             hass,
             LOGGER,
-            name=f"{DOMAIN}_{entry_id}",
+            config_entry=config_entry,
+            name=f"{DOMAIN}_{config_entry.entry_id}",
             update_interval=timedelta(seconds=60),
         )
         self.client = client
         self.device_name = device_name
-        self.entry_id = entry_id
+        self.entry_id = config_entry.entry_id
         self._ws_task: asyncio.Task[None] | None = None
         self._stopping = False
         self._last_device_meta: tuple[Any, ...] | None = None
@@ -141,7 +151,8 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Start the background WebSocket listener."""
         if self._ws_task is None or self._ws_task.done():
             self._stopping = False
-            self._ws_task = self.hass.async_create_background_task(
+            self._ws_task = self.config_entry.async_create_background_task(
+                self.hass,
                 self._listen_loop(),
                 name=f"{DOMAIN}_ws_{self.entry_id}",
             )

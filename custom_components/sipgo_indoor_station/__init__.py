@@ -28,9 +28,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SipGoConfigEntry) -> boo
     client = SipGoClient(hass, entry.data[CONF_URL], entry.data.get(CONF_API_TOKEN))
     coordinator = SipGoCoordinator(
         hass,
+        entry,
         client,
         entry.data.get(CONF_NAME, DEFAULT_NAME),
-        entry.entry_id,
     )
     await coordinator.async_config_entry_first_refresh()
     await coordinator.async_refresh_webrtc_config()

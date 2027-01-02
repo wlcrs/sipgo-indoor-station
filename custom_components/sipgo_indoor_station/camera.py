@@ -117,7 +117,8 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
             send_message(WebRTCError("webrtc_connect_failed", str(err)))
             return
 
-        task = self.hass.async_create_background_task(
+        task = self.coordinator.config_entry.async_create_background_task(
+            self.hass,
             self._relay_ws_messages(session_id, ws, send_message),
             name=f"sipgo_webrtc_{session_id}",
         )
@@ -146,7 +147,8 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
     def close_webrtc_session(self, session_id: str) -> None:
         """Close the WebRTC signaling session."""
         if session_id in self._sessions:
-            self.hass.async_create_background_task(
+            self.coordinator.config_entry.async_create_background_task(
+                self.hass,
                 self._async_close_session(session_id),
                 name=f"sipgo_webrtc_close_{session_id}",
             )
