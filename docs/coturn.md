@@ -2,7 +2,7 @@
 
 For away-from-home WebRTC calls over 4G/5G or restrictive corporate/guest Wi-Fi, STUN alone is often not enough behind symmetric or carrier-grade NAT. Running your own [Coturn](https://github.com/coturn/coturn) TURN relay lets both Home Assistant clients and the `sipgo-indoor-station` bridge exchange audio and H.264 video reliably.
 
-> **Important:** `sipgo-indoor-station` currently authenticates to TURN with static **long-term credentials** (`webrtc_turn_username` / `webrtc_turn_password`, i.e. Coturn's `lt-cred-mech`). Do **not** enable `use-auth-secret` (REST HMAC ephemeral credentials), as the app does not generate time-limited TURN tokens.
+> **Recommended:** `sipgo-indoor-station` supports Coturn's **ephemeral `use-auth-secret` credentials** (TURN REST API, HMAC-SHA1). Each WebRTC session receives a short-lived username/password that expires automatically, so your secret is never sent to browsers or mobile clients. Static credentials (`webrtc_turn_username` / `webrtc_turn_password`) are still supported as a fallback for managed TURN providers.
 
 ---
 
@@ -22,15 +22,13 @@ For away-from-home WebRTC calls over 4G/5G or restrictive corporate/guest Wi-Fi,
 
 ---
 
-## 2. Generate Credentials
+## 2. Generate Shared Secret
 
-Generate a strong random password (do not reuse your SIP or Home Assistant password):
+Generate a strong random secret (do not reuse your SIP or Home Assistant password):
 
 ```bash
-openssl rand -base64 32
+openssl rand -hex 32
 ```
-
-Use a dedicated username such as `sipgo`.
 
 ---
 
@@ -69,10 +67,10 @@ no-tlsv1
 no-tlsv1_1
 cipher-list="ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305"
 
-# Authentication (static long-term credentials matching sipgo-indoor-station)
+# Authentication (ephemeral HMAC-SHA1 credentials matching webrtc_turn_secret)
 realm=turn.example.com
-lt-cred-mech
-user=sipgo:REPLACE_WITH_STRONG_RANDOM_PASSWORD
+use-auth-secret
+static-auth-secret=REPLACE_WITH_STRONG_RANDOM_SECRET
 stale-nonce=600
 fingerprint
 
@@ -178,12 +176,14 @@ In Home Assistant, open **Settings → Apps → SIPGo Indoor Station → Configu
 ```yaml
 webrtc_stun_servers: "stun:turn.example.com:3478"
 webrtc_turn_servers: "turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:5349?transport=tcp"
-webrtc_turn_username: "sipgo"
-webrtc_turn_password: "REPLACE_WITH_STRONG_RANDOM_PASSWORD"
+webrtc_turn_secret: "REPLACE_WITH_STRONG_RANDOM_SECRET"
+webrtc_turn_credential_ttl: 3600
+webrtc_turn_username: ""
+webrtc_turn_password: ""
 webrtc_ice_transport_policy: all
 ```
 
-Restart the app after saving. The custom integration automatically fetches the updated ICE server list from `GET /webrtc/config` when it reconnects to the app.
+Restart the app after saving. The custom integration fetches ephemeral credentials from `GET /webrtc/config` and automatically refreshes them before `expiresAt`.
 
 ### Option B: Standalone Environment Variables
 
@@ -192,11 +192,15 @@ If running the binary directly outside Home Assistant:
 ```bash
 WEBRTC_STUN_SERVERS="stun:turn.example.com:3478" \
 WEBRTC_TURN_SERVERS="turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:5349?transport=tcp" \
-WEBRTC_TURN_USERNAME="sipgo" \
-WEBRTC_TURN_PASSWORD="REPLACE_WITH_STRONG_RANDOM_PASSWORD" \
+WEBRTC_TURN_SECRET="REPLACE_WITH_STRONG_RANDOM_SECRET" \
+WEBRTC_TURN_CREDENTIAL_TTL="3600" \
 WEBRTC_ICE_TRANSPORT_POLICY="all" \
 ./sipgo-indoor-station
 ```
+
+### Fallback: Managed TURN Providers (Static Credentials)
+
+If you use a hosted TURN provider that gives you a fixed username and password instead of a Coturn shared secret, leave `webrtc_turn_secret` empty and fill in `webrtc_turn_username` and `webrtc_turn_password` instead. (When `webrtc_turn_secret` is set, it takes precedence over static credentials.)
 
 > **Caveat on `webrtc_ice_transport_policy`:** Setting `relay` forces the Go bridge's Pion WebRTC peer connection to use relay candidates only (great for testing TURN). However, Home Assistant's `webrtc_models.RTCConfiguration` currently forwards only `iceServers`—not `iceTransportPolicy`—to HA's browser/mobile WebRTC frontend. Leave it on `all` for normal operation.
 
@@ -205,7 +209,7 @@ WEBRTC_ICE_TRANSPORT_POLICY="all" \
 ## 7. Verify & Troubleshoot
 
 1. **Test TURN allocation from outside your LAN** (for example, using `turnutils_uclient` or the [Trickle ICE](https://webrtc.github.io/samples/src/content/peerconnection/trickle-ice/) page):
-   - Add `turns:turn.example.com:5349?transport=tcp` with username `sipgo` and your password.
+   - Fetch temporary credentials from `GET /webrtc/config` (or generate a test pair with `openssl`), then add `turns:turn.example.com:5349?transport=tcp` with the returned `username` and `credential`.
    - Click **Gather candidates** and confirm you receive a **`relay`** candidate.
 2. **Test a real doorbell call on 4G/5G:**
    - Temporarily set `webrtc_ice_transport_policy: relay` in `sipgo-indoor-station` and restart the app.
