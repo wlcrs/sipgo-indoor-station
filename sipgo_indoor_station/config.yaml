@@ -43,17 +43,17 @@ options:
   api_token: ""
   log_level: info
 schema:
-  local_address: str
+  local_address: str?
   sip_username: str
   sip_password: password
   sip_realm: str
-  webrtc_ice_candidates: str
-  webrtc_stun_servers: str
-  webrtc_turn_servers: str
-  webrtc_turn_secret: password
+  webrtc_ice_candidates: str?
+  webrtc_stun_servers: str?
+  webrtc_turn_servers: str?
+  webrtc_turn_secret: password?
   webrtc_turn_credential_ttl: int(60,86400)
-  webrtc_turn_username: str
-  webrtc_turn_password: password
+  webrtc_turn_username: str?
+  webrtc_turn_password: password?
   webrtc_ice_transport_policy: list(all|relay)
-  api_token: password
+  api_token: password?
   log_level: list(info|debug)

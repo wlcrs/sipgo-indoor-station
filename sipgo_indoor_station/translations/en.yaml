@@ -76,15 +76,7 @@ configuration:
       Set to "info" for normal use or "debug" to troubleshoot SIP registration,
       SDP negotiation, RTP flow, and WebRTC ICE issues.
 network:
-  5060/udp:
-    name: SIP UDP port
-    description: SIP signaling listener where the door station registers and sends INVITEs.
-  40000/udp:
-    name: Audio RTP port
-    description: UDP port advertised to the door station for PCMU/PCMA audio RTP.
-  40001/udp:
-    name: Video RTP port
-    description: UDP port advertised to the door station for H.264 video RTP.
-  8556/udp:
-    name: WebRTC ICE UDP port
-    description: Fixed UDP port used for direct browser/app WebRTC media connections.
+  5060/udp: SIP signaling listener where the door station registers and sends INVITEs.
+  40000/udp: UDP port advertised to the door station for PCMU/PCMA audio RTP.
+  40001/udp: UDP port advertised to the door station for H.264 video RTP.
+  8556/udp: Fixed UDP port used for direct browser/app WebRTC media connections.
