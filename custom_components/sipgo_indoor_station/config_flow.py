@@ -58,8 +58,9 @@ class SipGoConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="cannot_connect")
 
         url = f"http://{host}:{port}"
-        await self.async_set_unique_id(url)
-        self._abort_if_unique_id_configured()
+        await self.async_set_unique_id(discovery_info.uuid)
+        self._abort_if_unique_id_configured(updates={CONF_URL: url})
+        self._async_abort_entries_match({CONF_URL: url})
 
         self._discovered_url = url
         self._discovered_username = str(discovery_info.config.get("username") or "")
