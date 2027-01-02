@@ -143,6 +143,10 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      # Required even on ports > 1024 because /usr/bin/turnserver in the
+      # official image carries the cap_net_bind_service file capability.
+      - NET_BIND_SERVICE
     tmpfs:
       - /var/lib/coturn:rw,noexec,nosuid,size=16m
     volumes:
