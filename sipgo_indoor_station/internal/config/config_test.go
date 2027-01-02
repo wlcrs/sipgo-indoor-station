@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLoadFromHAOptionsAndEnvOverride(t *testing.T) {
@@ -98,5 +99,36 @@ func TestResolveAPITokenPolicy(t *testing.T) {
 	second, err := ResolveAPIToken(cfg)
 	if err != nil || second != first {
 		t.Fatalf("expected persisted token %q, got %q err=%v", first, second, err)
+	}
+}
+
+func TestGenerateAndResolveTURNCredentials(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	username, cred, exp := GenerateTURNCredentials("shared-secret", 3600, now)
+	if exp != 1700003600 {
+		t.Fatalf("expected exp=1700003600, got %d", exp)
+	}
+	if username != "1700003600:sipgo" {
+		t.Fatalf("unexpected username: %q", username)
+	}
+	if cred == "" {
+		t.Fatal("expected non-empty HMAC credential")
+	}
+	// Secret takes precedence over static creds.
+	cfg := Config{
+		WebRTCTURNSecret:        "shared-secret",
+		WebRTCTURNCredentialTTL: 1800,
+		WebRTCTURNUsername:      "static-user",
+		WebRTCTURNPassword:      "static-pass",
+	}
+	u, p, e := cfg.ResolveTURNCredentials(now)
+	if u != "1700001800:sipgo" || p == "static-pass" || e != 1700001800 {
+		t.Fatalf("expected ephemeral creds, got u=%q e=%d", u, e)
+	}
+	// Without secret, static creds are returned with expiresAt=0.
+	cfg.WebRTCTURNSecret = ""
+	u, p, e = cfg.ResolveTURNCredentials(now)
+	if u != "static-user" || p != "static-pass" || e != 0 {
+		t.Fatalf("expected static creds, got u=%q p=%q e=%d", u, p, e)
 	}
 }

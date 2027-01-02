@@ -14,6 +14,8 @@ import (
 
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
+
+	"sipgo-indoor-station/internal/config"
 )
 
 // BridgeConfig configures a Pion WebRTC PCMU/PCMA audio (+ optional H.264 video) passthrough bridge.
@@ -35,6 +37,8 @@ type BridgeConfig struct {
 	SinglePeer           bool
 	STUNServers          []string
 	TURNServers          []string
+	TURNSecret           string
+	TURNCredentialTTL    int
 	TURNUsername         string
 	TURNPassword         string
 	ICETransportPolicy   string
@@ -480,10 +484,14 @@ func (b *PionBridge) webrtcConfig() webrtc.Configuration {
 		iceServers = append(iceServers, webrtc.ICEServer{URLs: b.cfg.STUNServers})
 	}
 	if len(b.cfg.TURNServers) > 0 {
+		username, credential := b.cfg.TURNUsername, b.cfg.TURNPassword
+		if b.cfg.TURNSecret != "" {
+			username, credential, _ = config.GenerateTURNCredentials(b.cfg.TURNSecret, b.cfg.TURNCredentialTTL, time.Now())
+		}
 		iceServers = append(iceServers, webrtc.ICEServer{
 			URLs:           b.cfg.TURNServers,
-			Username:       b.cfg.TURNUsername,
-			Credential:     b.cfg.TURNPassword,
+			Username:       username,
+			Credential:     credential,
 			CredentialType: webrtc.ICECredentialTypePassword,
 		})
 	}

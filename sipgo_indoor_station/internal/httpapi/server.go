@@ -261,23 +261,28 @@ func (s *Server) handleWebRTCConfig(w http.ResponseWriter, _ *http.Request) {
 	for _, stun := range s.cfg.WebRTCSTUNServers {
 		iceServers = append(iceServers, map[string]any{"urls": stun})
 	}
+	turnUsername, turnCredential, expiresAt := s.cfg.ResolveTURNCredentials(time.Now())
 	for _, turn := range s.cfg.WebRTCTURNServers {
 		entry := map[string]any{"urls": turn}
-		if s.cfg.WebRTCTURNUsername != "" {
-			entry["username"] = s.cfg.WebRTCTURNUsername
+		if turnUsername != "" {
+			entry["username"] = turnUsername
 		}
-		if s.cfg.WebRTCTURNPassword != "" {
-			entry["credential"] = s.cfg.WebRTCTURNPassword
+		if turnCredential != "" {
+			entry["credential"] = turnCredential
 		}
 		iceServers = append(iceServers, entry)
 	}
 	if iceServers == nil {
 		iceServers = []map[string]any{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"iceServers":         iceServers,
 		"iceTransportPolicy": s.cfg.WebRTCICETransportPolicy,
-	})
+	}
+	if expiresAt > 0 {
+		resp["expiresAt"] = expiresAt
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleWebRTCWS(w http.ResponseWriter, r *http.Request) {

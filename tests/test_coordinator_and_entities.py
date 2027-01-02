@@ -92,6 +92,18 @@ async def test_coordinator_ice_config_and_malformed_ws_and_event(hass: HomeAssis
     await coordinator.async_refresh_webrtc_config()
     assert len(coordinator.ice_servers) == 2
     assert coordinator.ice_servers[1].username == "u"
+    assert coordinator._ice_servers_refresh_at is None
+
+    # Ephemeral expiresAt schedules proactive refresh before expiry.
+    client.async_get_webrtc_config = AsyncMock(  # type: ignore[method-assign]
+        return_value={
+            "iceServers": [{"urls": "turns:turn.example.com:5349", "username": "e", "credential": "c"}],
+            "expiresAt": 4102444800,
+        }
+    )
+    await coordinator.async_refresh_webrtc_config()
+    assert coordinator._ice_servers_refresh_at is not None
+    assert coordinator._ice_servers_refresh_at < 4102444800
 
     # Diagnostics redacts token and serial number.
     coordinator.data = {"device_serial_number": "SN123", "call_state": "idle"}
@@ -99,7 +111,7 @@ async def test_coordinator_ice_config_and_malformed_ws_and_event(hass: HomeAssis
     diag = await async_get_config_entry_diagnostics(hass, entry)
     assert diag["entry_data"][CONF_API_TOKEN] == "**REDACTED**"
     assert diag["state"]["device_serial_number"] == "**REDACTED**"
-    assert diag["webrtc_ice_servers"][1]["has_credential"] is True
+    assert diag["webrtc_ice_servers"][0]["has_credential"] is True
 
     # Malformed JSON frame doesn't abort WS loop; command_rejected keeps command.
     bad_msg = MagicMock(type=WSMsgType.TEXT, data="{bad")

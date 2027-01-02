@@ -7,6 +7,7 @@ import contextlib
 import ipaddress
 import logging
 import random
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -95,6 +96,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_device_meta: tuple[Any, ...] | None = None
         self._event_listeners: list[Callable[[str, dict[str, Any]], None]] = []
         self.ice_servers: list[RTCIceServer] = []
+        self._ice_servers_refresh_at: float | None = None
 
     def register_event_listener(
         self,
@@ -142,6 +144,24 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
         self.ice_servers = servers
+        expires_at = payload.get("expiresAt")
+        if isinstance(expires_at, (int, float)) and expires_at > 0:
+            now = time.time()
+            remaining = float(expires_at) - now
+            # Refresh well before expiry (5 minutes early, or at 75% of short TTLs).
+            lead = min(300.0, max(10.0, remaining * 0.25))
+            self._ice_servers_refresh_at = now + max(10.0, remaining - lead)
+        else:
+            self._ice_servers_refresh_at = None
+
+    def _maybe_schedule_ice_refresh(self) -> None:
+        if self._ice_servers_refresh_at is not None and time.time() >= self._ice_servers_refresh_at:
+            self._ice_servers_refresh_at = time.time() + 60.0
+            self.config_entry.async_create_background_task(
+                self.hass,
+                self.async_refresh_webrtc_config(),
+                name=f"{DOMAIN}_webrtc_cfg_{self.entry_id}",
+            )
 
     def _sync_device_registry(self, state_data: dict[str, Any]) -> None:
         """Keep the HA device registry entry updated when doorbell metadata arrives."""
@@ -159,6 +179,8 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         device_reg.async_update_device(device.id, **metadata)
 
     async def _async_update_data(self) -> dict[str, Any]:
+        if self._ice_servers_refresh_at is not None and time.time() >= self._ice_servers_refresh_at:
+            await self.async_refresh_webrtc_config()
         try:
             return await self.client.async_get_state()
         except SipGoApiError as err:
@@ -216,6 +238,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         if payload.get("type") == "state" and isinstance(payload.get("state"), dict):
                             self.async_set_updated_data(payload["state"])
                             self._sync_device_registry(payload["state"])
+                            self._maybe_schedule_ice_refresh()
                         elif payload.get("type") == "event":
                             event_name = payload.get("event")
                             if isinstance(event_name, str):

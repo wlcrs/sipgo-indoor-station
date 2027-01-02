@@ -69,6 +69,8 @@ func main() {
 			SinglePeer:           cfg.WebRTCSinglePeer,
 			STUNServers:          cfg.WebRTCSTUNServers,
 			TURNServers:          cfg.WebRTCTURNServers,
+			TURNSecret:           cfg.WebRTCTURNSecret,
+			TURNCredentialTTL:    cfg.WebRTCTURNCredentialTTL,
 			TURNUsername:         cfg.WebRTCTURNUsername,
 			TURNPassword:         cfg.WebRTCTURNPassword,
 			ICETransportPolicy:   cfg.WebRTCICETransportPolicy,

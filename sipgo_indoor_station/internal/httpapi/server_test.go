@@ -160,3 +160,39 @@ func TestBearerAuthAndIngressAndCheckOrigin(t *testing.T) {
 		t.Fatal("expected Ingress forwarded-host origin to be allowed")
 	}
 }
+
+func TestWebRTCConfigUsesEphemeralTURNSecret(t *testing.T) {
+	srv := New(config.Config{
+		ListenAddress:            "127.0.0.1",
+		HTTPPort:                 8080,
+		WebRTCTURNServers:        []string{"turns:turn.example.com:5349?transport=tcp"},
+		WebRTCTURNSecret:         "coturn-secret",
+		WebRTCTURNCredentialTTL:  3600,
+		WebRTCTURNUsername:       "ignored-static",
+		WebRTCTURNPassword:       "ignored-pass",
+		WebRTCICETransportPolicy: "all",
+	}, events.NewBus(), stubController{})
+	rec := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/webrtc/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	var payload struct {
+		ICEServers []map[string]any `json:"iceServers"`
+		ExpiresAt  int64            `json:"expiresAt"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.ExpiresAt == 0 {
+		t.Fatal("expected non-zero expiresAt for ephemeral credentials")
+	}
+	if len(payload.ICEServers) != 1 {
+		t.Fatalf("expected 1 ICE server, got %+v", payload.ICEServers)
+	}
+	user, _ := payload.ICEServers[0]["username"].(string)
+	cred, _ := payload.ICEServers[0]["credential"].(string)
+	if !strings.HasSuffix(user, ":sipgo") || cred == "" || cred == "ignored-pass" {
+		t.Fatalf("unexpected ephemeral TURN creds: user=%q cred=%q", user, cred)
+	}
+}

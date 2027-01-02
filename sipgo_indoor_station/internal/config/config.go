@@ -1,23 +1,29 @@
 package config
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha1"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
-	Version              = "0.1.6"
-	DefaultHAOptionsPath = "/data/options.json"
-	DefaultAPITokenPath  = "/data/api_token"
-	DefaultSTUNServer    = "stun:stun.l.google.com:19302"
+	Version                  = "0.1.6"
+	DefaultHAOptionsPath     = "/data/options.json"
+	DefaultAPITokenPath      = "/data/api_token"
+	DefaultSTUNServer        = "stun:stun.l.google.com:19302"
+	DefaultTURNCredentialTTL = 3600
 )
 
 // SipUser holds credentials for a SIP account allowed to register.
@@ -51,6 +57,8 @@ type Config struct {
 	WebRTCICEUDPPort         int
 	WebRTCSTUNServers        []string
 	WebRTCTURNServers        []string
+	WebRTCTURNSecret         string
+	WebRTCTURNCredentialTTL  int
 	WebRTCTURNUsername       string
 	WebRTCTURNPassword       string
 	WebRTCICETransportPolicy string
@@ -63,6 +71,30 @@ func (c Config) AdvertisedAddress() string {
 		return c.LocalAddress
 	}
 	return c.ListenAddress
+}
+
+// GenerateTURNCredentials computes Coturn TURN REST API (use-auth-secret)
+// ephemeral HMAC-SHA1 credentials expiring at now + ttlSeconds.
+func GenerateTURNCredentials(secret string, ttlSeconds int, now time.Time) (username, credential string, expiresAt int64) {
+	ttl := ttlSeconds
+	if ttl < 60 {
+		ttl = DefaultTURNCredentialTTL
+	}
+	expiresAt = now.Add(time.Duration(ttl) * time.Second).Unix()
+	username = fmt.Sprintf("%d:sipgo", expiresAt)
+	mac := hmac.New(sha1.New, []byte(secret))
+	_, _ = mac.Write([]byte(username))
+	credential = base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	return username, credential, expiresAt
+}
+
+// ResolveTURNCredentials returns ephemeral credentials when WebRTCTURNSecret is
+// set, otherwise static username/password credentials (with expiresAt = 0).
+func (c Config) ResolveTURNCredentials(now time.Time) (username, credential string, expiresAt int64) {
+	if c.WebRTCTURNSecret != "" {
+		return GenerateTURNCredentials(c.WebRTCTURNSecret, c.WebRTCTURNCredentialTTL, now)
+	}
+	return c.WebRTCTURNUsername, c.WebRTCTURNPassword, 0
 }
 
 // IsLoopbackListen reports whether ListenAddress binds only to a loopback interface.
@@ -174,6 +206,8 @@ func LoadFrom(optionsPath string) Config {
 		WebRTCICEUDPPort:         resolveInt("WEBRTC_ICE_UDP_PORT", haOpts, "webrtc_ice_udp_port", defaultICEUDPPort),
 		WebRTCSTUNServers:        stunServers,
 		WebRTCTURNServers:        resolveCSV("WEBRTC_TURN_SERVERS", haOpts, "webrtc_turn_servers"),
+		WebRTCTURNSecret:         strings.TrimSpace(resolveString("WEBRTC_TURN_SECRET", haOpts, "webrtc_turn_secret", "")),
+		WebRTCTURNCredentialTTL:  resolveInt("WEBRTC_TURN_CREDENTIAL_TTL", haOpts, "webrtc_turn_credential_ttl", DefaultTURNCredentialTTL),
 		WebRTCTURNUsername:       resolveString("WEBRTC_TURN_USERNAME", haOpts, "webrtc_turn_username", ""),
 		WebRTCTURNPassword:       resolveString("WEBRTC_TURN_PASSWORD", haOpts, "webrtc_turn_password", ""),
 		WebRTCICETransportPolicy: strings.ToLower(resolveString("WEBRTC_ICE_TRANSPORT_POLICY", haOpts, "webrtc_ice_transport_policy", "all")),
