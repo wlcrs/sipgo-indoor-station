@@ -9,6 +9,7 @@ from typing import Any
 
 import aiohttp
 from aiohttp import WSMsgType
+from webrtc_models import RTCIceServer
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -39,6 +40,41 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ws_task: asyncio.Task[None] | None = None
         self._stopping = False
         self._last_device_meta: tuple[Any, ...] | None = None
+        self.ice_servers: list[RTCIceServer] = []
+
+    async def async_refresh_webrtc_config(self) -> None:
+        """Fetch app-configured STUN/TURN servers for HA's WebRTC client."""
+        try:
+            payload = await self.client.async_get_webrtc_config()
+        except SipGoApiError as err:
+            LOGGER.debug("Failed to fetch /webrtc/config: %s", err)
+            return
+
+        raw_servers = payload.get("iceServers")
+        if not isinstance(raw_servers, list):
+            return
+
+        servers: list[RTCIceServer] = []
+        for entry in raw_servers:
+            if not isinstance(entry, dict):
+                continue
+            urls = entry.get("urls")
+            if isinstance(urls, str) and urls:
+                parsed_urls: str | list[str] = urls
+            elif isinstance(urls, list) and urls and all(isinstance(u, str) and u for u in urls):
+                parsed_urls = urls
+            else:
+                continue
+            username = entry.get("username")
+            credential = entry.get("credential")
+            servers.append(
+                RTCIceServer(
+                    urls=parsed_urls,
+                    username=username if isinstance(username, str) and username else None,
+                    credential=credential if isinstance(credential, str) and credential else None,
+                )
+            )
+        self.ice_servers = servers
 
     def _sync_device_registry(self, state_data: dict[str, Any]) -> None:
         """Keep the HA device registry entry updated when doorbell metadata arrives."""
@@ -112,6 +148,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 async with ws:
                     LOGGER.debug("Connected to sipgo state WebSocket at %s", ws_url)
+                    await self.async_refresh_webrtc_config()
                     async for msg in ws:
                         if msg.type is not WSMsgType.TEXT:
                             continue

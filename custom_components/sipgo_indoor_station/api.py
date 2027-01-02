@@ -53,6 +53,21 @@ class SipGoClient:
             raise SipGoApiError("GET /api/state returned non-object JSON")
         return payload
 
+    async def async_get_webrtc_config(self) -> dict[str, Any]:
+        """Fetch WebRTC ICE server configuration from the app."""
+        url = self.http_url("/webrtc/config")
+        try:
+            async with self.session.get(url, timeout=REQUEST_TIMEOUT) as response:
+                if response.status >= 400:
+                    body = await response.text()
+                    raise SipGoApiError(f"GET /webrtc/config failed: {response.status} {body}")
+                payload = await response.json()
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise SipGoApiError(f"GET /webrtc/config failed: {err}") from err
+        if not isinstance(payload, dict):
+            raise SipGoApiError("GET /webrtc/config returned non-object JSON")
+        return payload
+
     async def async_command(self, command: str) -> dict[str, Any]:
         """Send a call control command (answer, reject, hangup)."""
         url = self.http_url(f"/api/{command}")

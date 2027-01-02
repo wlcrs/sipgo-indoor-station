@@ -8,7 +8,7 @@ import logging
 
 import aiohttp
 from aiohttp import WSMsgType
-from webrtc_models import RTCIceCandidateInit
+from webrtc_models import RTCConfiguration, RTCIceCandidateInit
 
 from homeassistant.components.camera import (
     Camera,
@@ -16,6 +16,7 @@ from homeassistant.components.camera import (
     CameraEntityFeature,
     WebRTCAnswer,
     WebRTCCandidate,
+    WebRTCClientConfiguration,
     WebRTCError,
     WebRTCSendMessage,
 )
@@ -69,6 +70,15 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
     def _handle_coordinator_update(self) -> None:
         self._update_capabilities()
         super()._handle_coordinator_update()
+
+    @callback
+    def _async_get_webrtc_client_configuration(self) -> WebRTCClientConfiguration:
+        """Return app-configured STUN/TURN servers for HA's WebRTC client."""
+        if not self.coordinator.ice_servers:
+            return WebRTCClientConfiguration()
+        return WebRTCClientConfiguration(
+            configuration=RTCConfiguration(ice_servers=list(self.coordinator.ice_servers))
+        )
 
     async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
         """Return no still image; pair with the existing security camera for previews."""
