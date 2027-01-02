@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.6] - 2027-01-02
+
+### App
+- Formatted registration `expires_at` / `expired_at` log timestamps as RFC3339 UTC instead of scientific-notation floats.
+- Downgraded unchanged keepalive `REGISTER` renewals from `INFO` to `DEBUG` (`registration_renewed`) and stopped re-emitting redundant events every minute; initial registrations, re-registrations after expiry, and contact/IP/port/User-Agent changes still log at `INFO`.
+- Added active registration expiry detection (5s check) that logs `WARN registration_expired` and emits `registration_removed` (`reason: "expired"`) when a doorbell stops renewing, updating `binary_sensor.doorbell_registered` to `off`.
+
+### Integration
+- No integration changes.
+
 ## [0.1.5] - 2027-01-01
 
 ### App

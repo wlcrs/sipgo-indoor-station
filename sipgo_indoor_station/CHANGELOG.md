@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.6] - 2027-01-02
+
+### Changed
+- Format registration `expires_at` / `expired_at` timestamps as RFC3339 UTC instead of floats.
+- Log unchanged keepalive renewals at `DEBUG` (`registration_renewed`) instead of `INFO`, keeping initial registrations and contact/IP/port/User-Agent changes at `INFO`.
+
+### Added
+- Actively prune expired registrations every 5 seconds, logging `WARN registration_expired` and emitting `registration_removed` (`reason: "expired"`) when a doorbell drops offline.
+
 ## [0.1.5] - 2027-01-01
 
 ### Added
