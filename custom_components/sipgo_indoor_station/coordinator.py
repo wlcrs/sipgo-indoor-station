@@ -115,7 +115,11 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     async for msg in ws:
                         if msg.type is not WSMsgType.TEXT:
                             continue
-                        payload = msg.json()
+                        try:
+                            payload = msg.json()
+                        except ValueError:
+                            LOGGER.debug("Ignoring malformed JSON on sipgo state WebSocket: %s", msg.data)
+                            continue
                         if not isinstance(payload, dict):
                             continue
                         if payload.get("type") == "state" and isinstance(payload.get("state"), dict):

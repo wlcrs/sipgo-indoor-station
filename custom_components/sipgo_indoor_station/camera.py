@@ -183,7 +183,11 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
             async for msg in ws:
                 if msg.type is not WSMsgType.TEXT:
                     continue
-                payload = msg.json()
+                try:
+                    payload = msg.json()
+                except ValueError:
+                    LOGGER.debug("Ignoring malformed JSON on WebRTC WebSocket for session %s", session_id)
+                    continue
                 if not isinstance(payload, dict):
                     continue
                 kind = payload.get("type")

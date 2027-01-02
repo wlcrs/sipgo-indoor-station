@@ -47,7 +47,7 @@ class SipGoClient:
                     body = await response.text()
                     raise SipGoApiError(f"GET /api/state failed: {response.status} {body}")
                 payload = await response.json()
-        except (aiohttp.ClientError, TimeoutError) as err:
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise SipGoApiError(f"GET /api/state failed: {err}") from err
         if not isinstance(payload, dict):
             raise SipGoApiError("GET /api/state returned non-object JSON")
@@ -60,7 +60,7 @@ class SipGoClient:
             async with self.session.post(url, timeout=REQUEST_TIMEOUT) as response:
                 try:
                     payload = await response.json()
-                except aiohttp.ContentTypeError:
+                except (aiohttp.ContentTypeError, ValueError):
                     payload = {"ok": response.status < 400}
                 if response.status >= 400:
                     reason = payload.get("reason") if isinstance(payload, dict) else ""
