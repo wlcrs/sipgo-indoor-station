@@ -69,6 +69,20 @@ jobs:
         with:
           category: integration
 
+  prek:
+    name: Lint, format & type check (prek)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install Python dependencies
+        run: uv sync --locked --group dev --group test
+
+      - name: Run prek hooks on all files
+        run: uv run --no-sync prek run --all-files --show-diff-on-failure
+
   ha-e2e:
     name: Home Assistant + Go E2E test
     runs-on: ubuntu-latest
