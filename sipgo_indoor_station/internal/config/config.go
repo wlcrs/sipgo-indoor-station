@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	Version                  = "0.2.0"
+	Version                  = "0.2.1"
 	DefaultHAOptionsPath     = "/data/options.json"
 	DefaultAPITokenPath      = "/data/api_token"
 	DefaultSTUNServer        = "stun:stun.l.google.com:19302"

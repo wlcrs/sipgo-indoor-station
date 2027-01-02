@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.1] - 2027-01-02
+
+### Fixed
+- Fix `translations/en.yaml` schema (`network:` entries must be plain strings) so Supervisor displays friendly labels and descriptions on the **Configuration** tab.
+- Mark optional options in `config.yaml` with `str?` / `password?` so they are no longer shown as required (`*`).
+
 ## [0.2.0] - 2027-01-02
 
 ### Added

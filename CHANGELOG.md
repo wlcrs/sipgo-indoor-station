@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1] - 2027-01-02
+
+### App
+- Fixed Home Assistant Supervisor rejecting `translations/en.yaml` (plain string descriptions required under `network:`), so friendly labels and descriptions now appear in the **Configuration** tab.
+- Marked optional fields in `config.yaml` (`str?` / `password?`) so they no longer display as required (`*`).
+
+### Integration
+- Rewrote `README.md` for new users (including doorbell setup instructions and Marketplace terminology) and moved technical/developer docs to `docs/architecture.md`.
+
 ## [0.2.0] - 2027-01-02
 
 ### App
