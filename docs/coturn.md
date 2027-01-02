@@ -60,11 +60,13 @@ max-port=49200
 #   external-ip=YOUR_PUBLIC_IP/YOUR_LAN_IP
 external-ip=YOUR_PUBLIC_IP
 
-# TLS (required for turns:// on port 5349)
+# Recommended on VPS/multi-interface hosts to avoid binding Docker bridge IPs:
+# listening-ip=YOUR_PUBLIC_IP
+# relay-ip=YOUR_PUBLIC_IP
+
+# TLS (required for turns:// on port 5349; TLS 1.0/1.1 are disabled by default)
 cert=/etc/coturn/certs/fullchain.pem
 pkey=/etc/coturn/certs/privkey.pem
-no-tlsv1
-no-tlsv1_1
 cipher-list="ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305"
 
 # Authentication (ephemeral HMAC-SHA1 credentials matching webrtc_turn_secret)
@@ -75,9 +77,8 @@ stale-nonce=600
 fingerprint
 
 # Disable unnecessary / risky features
-no-cli
+# (CLI and loopback peers are already disabled by default in Coturn 4.18+.)
 no-multicast-peers
-no-loopback-peers
 no-tcp-relay
 
 # Prevent SSRF / pivoting into internal networks
@@ -111,7 +112,8 @@ user-quota=12
 total-quota=100
 max-bps=3000000
 
-# Logging & privacy
+# Logging, PID file & privacy
+pidfile=/tmp/turnserver.pid
 log-file=stdout
 no-software-attribute
 ```
@@ -133,8 +135,8 @@ Create `/opt/coturn/docker-compose.yml`:
 ```yaml
 services:
   coturn:
-    # Pin a specific release tag (e.g., 4.6.3) instead of :latest in production
-    image: coturn/coturn:4.6.3
+    # Pin a specific release tag (e.g., 4.19.2) instead of :latest in production
+    image: coturn/coturn:4.19.2
     container_name: coturn
     restart: unless-stopped
     network_mode: host
@@ -149,6 +151,7 @@ services:
       - NET_BIND_SERVICE
     tmpfs:
       - /var/lib/coturn:rw,noexec,nosuid,size=16m
+      - /tmp:rw,noexec,nosuid,size=16m
     volumes:
       - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
       - /etc/letsencrypt/live/turn.example.com/fullchain.pem:/etc/coturn/certs/fullchain.pem:ro
