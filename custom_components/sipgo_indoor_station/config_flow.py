@@ -5,8 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import voluptuous as vol
-
+import probatio
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_NAME, CONF_URL
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
@@ -56,11 +55,11 @@ class SipGoConfigFlow(ConfigFlow, domain=DOMAIN):
                         data[CONF_API_TOKEN] = api_token
                     return self.async_create_entry(title=name, data=data)
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(CONF_URL, default=(user_input or {}).get(CONF_URL, DEFAULT_URL)): str,
-                vol.Optional(CONF_NAME, default=(user_input or {}).get(CONF_NAME, DEFAULT_NAME)): str,
-                vol.Optional(CONF_API_TOKEN, default=(user_input or {}).get(CONF_API_TOKEN, "")): str,
+                probatio.Required(CONF_URL, default=(user_input or {}).get(CONF_URL, DEFAULT_URL)): str,
+                probatio.Optional(CONF_NAME, default=(user_input or {}).get(CONF_NAME, DEFAULT_NAME)): str,
+                probatio.Optional(CONF_API_TOKEN, default=(user_input or {}).get(CONF_API_TOKEN, "")): str,
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
@@ -116,7 +115,7 @@ class SipGoConfigFlow(ConfigFlow, domain=DOMAIN):
         default_name = (user_input or {}).get(CONF_NAME, DEFAULT_NAME)
         return self.async_show_form(
             step_id="hassio_confirm",
-            data_schema=vol.Schema({vol.Optional(CONF_NAME, default=default_name): str}),
+            data_schema=probatio.Schema({probatio.Optional(CONF_NAME, default=default_name): str}),
             description_placeholders={
                 "url": self._discovered_url,
                 "username_suffix": f" ({self._discovered_username})" if self._discovered_username else "",
@@ -170,11 +169,11 @@ class SipGoConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_API_TOKEN: entry.data.get(CONF_API_TOKEN, ""),
         }
         schema = self.add_suggested_values_to_schema(
-            vol.Schema(
+            probatio.Schema(
                 {
-                    vol.Required(CONF_URL): str,
-                    vol.Optional(CONF_NAME): str,
-                    vol.Optional(CONF_API_TOKEN): str,
+                    probatio.Required(CONF_URL): str,
+                    probatio.Optional(CONF_NAME): str,
+                    probatio.Optional(CONF_API_TOKEN): str,
                 }
             ),
             suggested,

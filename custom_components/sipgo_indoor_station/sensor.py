@@ -62,12 +62,12 @@ async def async_setup_entry(
 class SipGoSensor(SipGoEntity, SensorEntity):
     """SIPGo Indoor Station sensor."""
 
-    entity_description: SipGoSensorDescription
+    entity_description: SipGoSensorDescription  # ty: ignore[incompatible-mutable-override]
 
     def __init__(self, coordinator: SipGoCoordinator, description: SipGoSensorDescription) -> None:
         super().__init__(coordinator, description.key)
         self.entity_description = description
 
     @property
-    def native_value(self) -> Any:
+    def native_value(self) -> Any:  # ty: ignore[incompatible-property-override]
         return self.state_data.get(self.entity_description.field)

@@ -6,7 +6,6 @@ from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
 
 import aiohttp
-
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -104,7 +103,7 @@ class SipGoClient:
                     raise SipGoAuthError(f"POST /api/{command} unauthorized: {response.status}")
                 try:
                     payload = await response.json()
-                except (aiohttp.ContentTypeError, ValueError):
+                except aiohttp.ContentTypeError, ValueError:
                     payload = {"ok": response.status < 400}
                 if response.status >= 400:
                     reason = payload.get("reason") if isinstance(payload, dict) else ""

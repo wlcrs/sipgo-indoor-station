@@ -5,17 +5,16 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
-from pathlib import Path
 import re
 import socket
 import subprocess
 import time
+from pathlib import Path
 from typing import Any
 
 import aiohttp
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
-
+from custom_components.sipgo_indoor_station.const import DOMAIN
 from homeassistant.components.camera import WebRTCError
 from homeassistant.components.camera.const import DATA_COMPONENT as CAMERA_DATA_COMPONENT
 from homeassistant.config_entries import SOURCE_HASSIO
@@ -25,8 +24,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
-
-from custom_components.sipgo_indoor_station.const import DOMAIN
+from pytest_homeassistant.common import MockConfigEntry
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BINARY = REPO_ROOT / "sipgo_indoor_station" / "sipgo-indoor-station"
@@ -97,8 +95,7 @@ async def _wait_for_state(
         await asyncio.sleep(0.05)
     current = hass.states.get(entity_id)
     raise AssertionError(
-        f"Timed out waiting for {entity_id} == {expected!r} "
-        f"(current: {current.state if current else None!r})"
+        f"Timed out waiting for {entity_id} == {expected!r} (current: {current.state if current else None!r})"
     )
 
 
@@ -129,10 +126,7 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
     """Exercise real UDP Dahua doorbell -> sipgo-indoor-station -> HA Core entities."""
     binary = Path(os.environ.get("SIPGO_BINARY", str(DEFAULT_BINARY)))
     if not binary.exists():
-        pytest.fail(
-            f"sipgo-indoor-station binary not found at {binary}; "
-            "build it or set SIPGO_BINARY"
-        )
+        pytest.fail(f"sipgo-indoor-station binary not found at {binary}; build it or set SIPGO_BINARY")
 
     sip_port = _free_port(socket.SOCK_DGRAM)
     http_port = _free_port(socket.SOCK_STREAM)
@@ -214,43 +208,49 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         assert webrtc_msgs[0].code == "no_active_call"
 
         # 1. Dahua REGISTER -> 401 -> Digest REGISTER -> 200 OK
-        reg1 = "\r\n".join([
-            f"REGISTER {req_uri} SIP/2.0",
-            "Call-ID: ha-e2e-reg-1",
-            f"Contact: <sip:8001@127.0.0.1:{door_sip_port}>",
-            "Content-Length: 0",
-            "CSeq: 1 REGISTER",
-            "Expires: 60",
-            f"From: <sip:8001@127.0.0.1:{sip_port}>;tag=regtag",
-            "Max-Forwards: 70",
-            "PhoneState: 0",
-            f"To: <sip:8001@127.0.0.1:{sip_port}>",
-            "User-Agent: Dahua UAC/3.0 VTO2202F-P-S2 V4.511.0.0",
-            f"Via: SIP/2.0/UDP 127.0.0.1:{door_sip_port};rport;branch=z9hG4bKreg1",
-            "", "",
-        ])
+        reg1 = "\r\n".join(
+            [
+                f"REGISTER {req_uri} SIP/2.0",
+                "Call-ID: ha-e2e-reg-1",
+                f"Contact: <sip:8001@127.0.0.1:{door_sip_port}>",
+                "Content-Length: 0",
+                "CSeq: 1 REGISTER",
+                "Expires: 60",
+                f"From: <sip:8001@127.0.0.1:{sip_port}>;tag=regtag",
+                "Max-Forwards: 70",
+                "PhoneState: 0",
+                f"To: <sip:8001@127.0.0.1:{sip_port}>",
+                "User-Agent: Dahua UAC/3.0 VTO2202F-P-S2 V4.511.0.0",
+                f"Via: SIP/2.0/UDP 127.0.0.1:{door_sip_port};rport;branch=z9hG4bKreg1",
+                "",
+                "",
+            ]
+        )
         door_sock.sendto(reg1.encode(), server_addr)
         resp401 = await asyncio.to_thread(_recv_sip, door_sock)
         assert "401 Unauthorized" in resp401
 
         nonce = _parse_digest_nonce(_extract_www_authenticate(resp401))
         auth_hdr = _calc_digest_auth("REGISTER", "8001", "127.0.0.1", "secret", req_uri, nonce)
-        reg2 = "\r\n".join([
-            f"REGISTER {req_uri} SIP/2.0",
-            "Call-ID: ha-e2e-reg-1",
-            f"Contact: <sip:8001@127.0.0.1:{door_sip_port}>",
-            f"Authorization: {auth_hdr}",
-            "Content-Length: 0",
-            "CSeq: 2 REGISTER",
-            "Expires: 60",
-            f"From: <sip:8001@127.0.0.1:{sip_port}>;tag=regtag",
-            "Max-Forwards: 70",
-            "PhoneState: 0",
-            f"To: <sip:8001@127.0.0.1:{sip_port}>",
-            "User-Agent: Dahua UAC/3.0 VTO2202F-P-S2 V4.511.0.0 SN:8F037BEPAJ9C8FA",
-            f"Via: SIP/2.0/UDP 127.0.0.1:{door_sip_port};rport;branch=z9hG4bKreg2",
-            "", "",
-        ])
+        reg2 = "\r\n".join(
+            [
+                f"REGISTER {req_uri} SIP/2.0",
+                "Call-ID: ha-e2e-reg-1",
+                f"Contact: <sip:8001@127.0.0.1:{door_sip_port}>",
+                f"Authorization: {auth_hdr}",
+                "Content-Length: 0",
+                "CSeq: 2 REGISTER",
+                "Expires: 60",
+                f"From: <sip:8001@127.0.0.1:{sip_port}>;tag=regtag",
+                "Max-Forwards: 70",
+                "PhoneState: 0",
+                f"To: <sip:8001@127.0.0.1:{sip_port}>",
+                "User-Agent: Dahua UAC/3.0 VTO2202F-P-S2 V4.511.0.0 SN:8F037BEPAJ9C8FA",
+                f"Via: SIP/2.0/UDP 127.0.0.1:{door_sip_port};rport;branch=z9hG4bKreg2",
+                "",
+                "",
+            ]
+        )
         door_sock.sendto(reg2.encode(), server_addr)
         resp200 = await asyncio.to_thread(_recv_sip, door_sock)
         assert "200 OK" in resp200
@@ -267,36 +267,40 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         assert device.configuration_url == "http://127.0.0.1"
 
         # 2. Doorbell rings (INVITE with PCMA/PCMU + H.264)
-        sdp_offer = "\r\n".join([
-            "v=0",
-            "o=- 1 1 IN IP4 127.0.0.1",
-            "s=Dahua",
-            "c=IN IP4 127.0.0.1",
-            "t=0 0",
-            f"m=audio {door_audio_port} RTP/AVP 8 0",
-            "a=rtpmap:8 PCMA/8000",
-            "a=rtpmap:0 PCMU/8000",
-            "a=sendrecv",
-            f"m=video {door_video_port} RTP/AVP 96",
-            "a=rtpmap:96 H264/90000",
-            "a=fmtp:96 profile-level-id=42001f;packetization-mode=1",
-            "a=sendonly",
-            "",
-        ])
-        invite1 = "\r\n".join([
-            f"INVITE {req_uri} SIP/2.0",
-            "Call-ID: ha-e2e-call-1",
-            f"Contact: <sip:8001@127.0.0.1:{door_sip_port}>",
-            "Content-Type: application/sdp",
-            f"Content-Length: {len(sdp_offer)}",
-            "CSeq: 1 INVITE",
-            f"From: <sip:8001@127.0.0.1:{sip_port}>;tag=inv1",
-            "Max-Forwards: 70",
-            f"To: <sip:door@127.0.0.1:{sip_port}>",
-            f"Via: SIP/2.0/UDP 127.0.0.1:{door_sip_port};rport;branch=z9hG4bKinv1",
-            "",
-            sdp_offer,
-        ])
+        sdp_offer = "\r\n".join(
+            [
+                "v=0",
+                "o=- 1 1 IN IP4 127.0.0.1",
+                "s=Dahua",
+                "c=IN IP4 127.0.0.1",
+                "t=0 0",
+                f"m=audio {door_audio_port} RTP/AVP 8 0",
+                "a=rtpmap:8 PCMA/8000",
+                "a=rtpmap:0 PCMU/8000",
+                "a=sendrecv",
+                f"m=video {door_video_port} RTP/AVP 96",
+                "a=rtpmap:96 H264/90000",
+                "a=fmtp:96 profile-level-id=42001f;packetization-mode=1",
+                "a=sendonly",
+                "",
+            ]
+        )
+        invite1 = "\r\n".join(
+            [
+                f"INVITE {req_uri} SIP/2.0",
+                "Call-ID: ha-e2e-call-1",
+                f"Contact: <sip:8001@127.0.0.1:{door_sip_port}>",
+                "Content-Type: application/sdp",
+                f"Content-Length: {len(sdp_offer)}",
+                "CSeq: 1 INVITE",
+                f"From: <sip:8001@127.0.0.1:{sip_port}>;tag=inv1",
+                "Max-Forwards: 70",
+                f"To: <sip:door@127.0.0.1:{sip_port}>",
+                f"Via: SIP/2.0/UDP 127.0.0.1:{door_sip_port};rport;branch=z9hG4bKinv1",
+                "",
+                sdp_offer,
+            ]
+        )
         door_sock.sendto(invite1.encode(), server_addr)
 
         got_180 = False
@@ -329,17 +333,20 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         assert tag_180 and to_tag == tag_180
 
         # Doorbell sends ACK -> HA sees in_call=on
-        ack = "\r\n".join([
-            f"ACK {req_uri} SIP/2.0",
-            "Call-ID: ha-e2e-call-1",
-            "Content-Length: 0",
-            "CSeq: 1 ACK",
-            f"From: <sip:8001@127.0.0.1:{sip_port}>;tag=inv1",
-            "Max-Forwards: 70",
-            f"To: <sip:door@127.0.0.1:{sip_port}>;tag={to_tag}",
-            f"Via: SIP/2.0/UDP 127.0.0.1:{door_sip_port};rport;branch=z9hG4bKack1",
-            "", "",
-        ])
+        ack = "\r\n".join(
+            [
+                f"ACK {req_uri} SIP/2.0",
+                "Call-ID: ha-e2e-call-1",
+                "Content-Length: 0",
+                "CSeq: 1 ACK",
+                f"From: <sip:8001@127.0.0.1:{sip_port}>;tag=inv1",
+                "Max-Forwards: 70",
+                f"To: <sip:door@127.0.0.1:{sip_port}>;tag={to_tag}",
+                f"Via: SIP/2.0/UDP 127.0.0.1:{door_sip_port};rport;branch=z9hG4bKack1",
+                "",
+                "",
+            ]
+        )
         door_sock.sendto(ack.encode(), server_addr)
         await _wait_for_state(hass, "binary_sensor.doorbell_in_call", "on")
         await _wait_for_state(hass, "sensor.doorbell_call_state", "answered")
@@ -371,20 +378,22 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         assert camera_entity.camera_entity_capabilities.two_way_audio is True
 
         # 5. Second call rejected from Home Assistant button entity
-        invite2 = "\r\n".join([
-            f"INVITE {req_uri} SIP/2.0",
-            "Call-ID: ha-e2e-call-2",
-            f"Contact: <sip:8001@127.0.0.1:{door_sip_port}>",
-            "Content-Type: application/sdp",
-            f"Content-Length: {len(sdp_offer)}",
-            "CSeq: 2 INVITE",
-            f"From: <sip:8001@127.0.0.1:{sip_port}>;tag=inv2",
-            "Max-Forwards: 70",
-            f"To: <sip:door@127.0.0.1:{sip_port}>",
-            f"Via: SIP/2.0/UDP 127.0.0.1:{door_sip_port};rport;branch=z9hG4bKinv2",
-            "",
-            sdp_offer,
-        ])
+        invite2 = "\r\n".join(
+            [
+                f"INVITE {req_uri} SIP/2.0",
+                "Call-ID: ha-e2e-call-2",
+                f"Contact: <sip:8001@127.0.0.1:{door_sip_port}>",
+                "Content-Type: application/sdp",
+                f"Content-Length: {len(sdp_offer)}",
+                "CSeq: 2 INVITE",
+                f"From: <sip:8001@127.0.0.1:{sip_port}>;tag=inv2",
+                "Max-Forwards: 70",
+                f"To: <sip:door@127.0.0.1:{sip_port}>",
+                f"Via: SIP/2.0/UDP 127.0.0.1:{door_sip_port};rport;branch=z9hG4bKinv2",
+                "",
+                sdp_offer,
+            ]
+        )
         door_sock.sendto(invite2.encode(), server_addr)
         got_180 = False
         while not got_180:

@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import aiohttp
-from aiohttp import web
+from typing import Any
+
 import pytest
-
-from homeassistant.core import HomeAssistant
-
+from aiohttp import web
 from custom_components.sipgo_indoor_station.api import (
     SipGoApiError,
     SipGoAuthError,
     SipGoClient,
     normalize_base_url,
 )
+from homeassistant.core import HomeAssistant
 
 
 def test_normalize_base_url() -> None:
@@ -44,7 +43,7 @@ MODE_KEY: web.AppKey[str] = web.AppKey("mode", str)
 @pytest.mark.usefixtures("socket_enabled")
 async def test_http_client_errors_and_auth(
     hass: HomeAssistant,
-    aiohttp_client: object,
+    aiohttp_client: Any,
 ) -> None:
     seen_auth: list[str | None] = []
 
@@ -80,14 +79,12 @@ async def test_http_client_errors_and_auth(
     app.router.add_get("/webrtc/config", webrtc_config_handler)
     app.router.add_post("/api/answer", command_handler)
 
-    server = await aiohttp_client(app)  # type: ignore[operator]
+    server = await aiohttp_client(app)
     base_url = str(server.make_url("")).rstrip("/")
     client = SipGoClient(hass, base_url, "my-token")
 
     assert await client.async_get_state() == {"registered": True, "call_state": "idle"}
-    assert await client.async_get_webrtc_config() == {
-        "iceServers": [{"urls": "stun:stun.example.com:3478"}]
-    }
+    assert await client.async_get_webrtc_config() == {"iceServers": [{"urls": "stun:stun.example.com:3478"}]}
     assert await client.async_command("answer") == {"ok": True}
     assert seen_auth == ["Bearer my-token", "Bearer my-token", "Bearer my-token"]
 

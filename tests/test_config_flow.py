@@ -4,16 +4,14 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
-from pytest_homeassistant.common import MockConfigEntry
-
+from custom_components.sipgo_indoor_station.api import SipGoApiError, SipGoAuthError
+from custom_components.sipgo_indoor_station.const import CONF_API_TOKEN, DOMAIN
 from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_USER
 from homeassistant.const import CONF_NAME, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
-
-from custom_components.sipgo_indoor_station.api import SipGoApiError, SipGoAuthError
-from custom_components.sipgo_indoor_station.const import CONF_API_TOKEN, DOMAIN
+from pytest_homeassistant.common import MockConfigEntry
 
 
 async def test_user_flow_validation_and_success(hass: HomeAssistant) -> None:
@@ -107,6 +105,7 @@ async def test_hassio_discovery_uuid_updates_and_dedup(hass: HomeAssistant) -> N
         ),
     )
     assert disc["type"] is FlowResultType.FORM
+    assert disc["description_placeholders"] is not None
     assert disc["description_placeholders"]["username_suffix"] == ""
 
     with (

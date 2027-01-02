@@ -31,8 +31,9 @@ DESCRIPTIONS: tuple[SipGoButtonDescription, ...] = (
         key="call",
         translation_key="call",
         command="call",
-        available_fn=lambda state: bool(state.get("registered"))
-        and state.get("call_state") not in {"ringing", "answered"},
+        available_fn=lambda state: (
+            bool(state.get("registered")) and state.get("call_state") not in {"ringing", "answered"}
+        ),
     ),
     SipGoButtonDescription(
         key="answer",
@@ -68,7 +69,7 @@ async def async_setup_entry(
 class SipGoButton(SipGoEntity, ButtonEntity):
     """Button that invokes a SIP call control endpoint on sipgo-indoor-station."""
 
-    entity_description: SipGoButtonDescription
+    entity_description: SipGoButtonDescription  # ty: ignore[incompatible-mutable-override]
 
     def __init__(self, coordinator: SipGoCoordinator, description: SipGoButtonDescription) -> None:
         super().__init__(coordinator, description.key)

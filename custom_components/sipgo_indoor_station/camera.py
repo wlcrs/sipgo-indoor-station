@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+import contextlib
 import logging
+from dataclasses import dataclass
 
 import aiohttp
 from aiohttp import WSMsgType
-from webrtc_models import RTCConfiguration, RTCIceCandidateInit
-
 from homeassistant.components.camera import (
     Camera,
     CameraEntityCapabilities,
@@ -22,6 +21,7 @@ from homeassistant.components.camera import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from webrtc_models import RTCConfiguration, RTCIceCandidateInit
 
 from . import SipGoConfigEntry
 from .api import SipGoApiError
@@ -30,7 +30,7 @@ from .entity import SipGoEntity
 
 _LOGGER = logging.getLogger(__name__)
 WS_TIMEOUT_SECONDS = 10.0
-WS_TIMEOUT = aiohttp.ClientWSTimeout(ws_close=WS_TIMEOUT_SECONDS)
+WS_TIMEOUT = aiohttp.ClientWSTimeout(ws_close=WS_TIMEOUT_SECONDS)  # ty: ignore[unknown-argument]
 
 
 @dataclass
@@ -67,9 +67,7 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
         """Return app-configured STUN/TURN servers for HA's WebRTC client."""
         if not self.coordinator.ice_servers:
             return WebRTCClientConfiguration()
-        return WebRTCClientConfiguration(
-            configuration=RTCConfiguration(ice_servers=list(self.coordinator.ice_servers))
-        )
+        return WebRTCClientConfiguration(configuration=RTCConfiguration(ice_servers=list(self.coordinator.ice_servers)))
 
     async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
         """Return no still image; pair with the existing security camera for previews."""
@@ -169,13 +167,11 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
             try:
                 async with asyncio.timeout(WS_TIMEOUT_SECONDS):
                     await session.ws.send_json({"type": "close"})
-            except (aiohttp.ClientError, TimeoutError):
+            except aiohttp.ClientError, TimeoutError:
                 pass
             await session.ws.close()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await session.task
-        except asyncio.CancelledError:
-            pass
 
     async def _relay_ws_messages(
         self,

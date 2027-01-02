@@ -3,22 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from datetime import timedelta
+import contextlib
 import ipaddress
 import logging
 import random
+from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
 import aiohttp
 from aiohttp import WSMsgType
-from webrtc_models import RTCIceServer
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from webrtc_models import RTCIceServer
 
 from .api import SipGoApiError, SipGoClient
 from .const import DOMAIN
@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 RECONNECT_DELAY_SECONDS = 3.0
 RECONNECT_MAX_DELAY_SECONDS = 60.0
 WS_TIMEOUT_SECONDS = 10.0
-WS_TIMEOUT = aiohttp.ClientWSTimeout(ws_close=WS_TIMEOUT_SECONDS)
+WS_TIMEOUT = aiohttp.ClientWSTimeout(ws_close=WS_TIMEOUT_SECONDS)  # ty: ignore[unknown-argument]
 
 
 def _configuration_url_from_source(source: Any) -> str | None:
@@ -179,10 +179,8 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._stopping = True
         if self._ws_task is not None:
             self._ws_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._ws_task
-            except asyncio.CancelledError:
-                pass
             self._ws_task = None
 
     async def _listen_loop(self) -> None:

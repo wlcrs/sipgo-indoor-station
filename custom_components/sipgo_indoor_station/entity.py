@@ -30,7 +30,7 @@ class SipGoEntity(CoordinatorEntity[SipGoCoordinator]):
         self._attr_unique_id = f"{coordinator.entry_id}_{key}"
 
     @property
-    def device_info(self) -> DeviceInfo:
+    def device_info(self) -> DeviceInfo:  # ty: ignore[incompatible-property-override]
         return build_device_info(self.coordinator.entry_id, self.coordinator.device_name, self.state_data)
 
     @property

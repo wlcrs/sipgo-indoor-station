@@ -59,13 +59,13 @@ async def async_setup_entry(
 class SipGoBinarySensor(SipGoEntity, BinarySensorEntity):
     """SIPGo Indoor Station binary sensor."""
 
-    entity_description: SipGoBinarySensorDescription
+    entity_description: SipGoBinarySensorDescription  # ty: ignore[incompatible-mutable-override]
 
     def __init__(self, coordinator: SipGoCoordinator, description: SipGoBinarySensorDescription) -> None:
         super().__init__(coordinator, description.key)
         self.entity_description = description
 
     @property
-    def is_on(self) -> bool | None:
+    def is_on(self) -> bool | None:  # ty: ignore[incompatible-property-override]
         val = self.state_data.get(self.entity_description.field)
         return bool(val) if val is not None else None

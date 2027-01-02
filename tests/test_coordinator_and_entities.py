@@ -3,20 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
-from aiohttp import WSMsgType
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
-
-from homeassistant.components.camera import WebRTCError
-from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import CONF_NAME, CONF_URL, EntityCategory
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
-
+from aiohttp import WSMsgType
 from custom_components.sipgo_indoor_station import async_unload_entry
 from custom_components.sipgo_indoor_station.api import SipGoApiError, SipGoClient
 from custom_components.sipgo_indoor_station.camera import SipGoDoorbellCamera, _WebRTCSession
@@ -27,6 +20,13 @@ from custom_components.sipgo_indoor_station.coordinator import (
     extract_device_metadata,
 )
 from custom_components.sipgo_indoor_station.diagnostics import async_get_config_entry_diagnostics
+from homeassistant.components.camera import WebRTCError
+from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.const import CONF_NAME, CONF_URL, EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant.common import MockConfigEntry
 
 
 def test_configuration_url_and_metadata_cache_key() -> None:
@@ -131,7 +131,7 @@ async def test_coordinator_ice_config_and_malformed_ws_and_event(hass: HomeAssis
 
     fake_session = MagicMock()
     fake_session.ws_connect = AsyncMock(return_value=FakeWS())
-    fired: list[dict[str, object]] = []
+    fired: list[Mapping[str, Any]] = []
     hass.bus.async_listen(f"{DOMAIN}_event", lambda ev: fired.append(ev.data))
 
     async def stop_sleep(_seconds: float) -> None:
@@ -199,7 +199,7 @@ async def test_camera_ws_send_failure_closes_ws_and_race_guard(hass: HomeAssista
 
     newer_ws = MagicMock(closed=False)
     cam._sessions["s2"] = _WebRTCSession(ws=newer_ws, task=asyncio.create_task(asyncio.sleep(0)))
-    await cam._relay_ws_messages("s2", EmptyWS(), lambda _: None)  # type: ignore[arg-type]
+    await cam._relay_ws_messages("s2", cast(aiohttp.ClientWebSocketResponse, EmptyWS()), lambda _: None)
     assert cam._sessions["s2"].ws is newer_ws
     await cam._sessions["s2"].task
 
@@ -254,10 +254,14 @@ async def test_entity_metadata_availability_and_button_error(hass: HomeAssistant
         assert ev_state is not None
         assert ev_state.attributes["event_type"] == "ring"
         assert ev_state.attributes["call_id"] == "c1"
-        assert hass.states.get("button.doorbell_answer").state != "unavailable"  # type: ignore[union-attr]
-        assert hass.states.get("button.doorbell_reject").state != "unavailable"  # type: ignore[union-attr]
-        assert hass.states.get("button.doorbell_hang_up").state == "unavailable"  # type: ignore[union-attr]
-        assert hass.states.get("button.doorbell_call").state == "unavailable"  # type: ignore[union-attr]
+        assert (answer_state := hass.states.get("button.doorbell_answer")) is not None
+        assert answer_state.state != "unavailable"
+        assert (reject_state := hass.states.get("button.doorbell_reject")) is not None
+        assert reject_state.state != "unavailable"
+        assert (hang_up_state := hass.states.get("button.doorbell_hang_up")) is not None
+        assert hang_up_state.state == "unavailable"
+        assert (call_state_btn := hass.states.get("button.doorbell_call")) is not None
+        assert call_state_btn.state == "unavailable"
 
         with pytest.raises(HomeAssistantError):
             await hass.services.async_call(
