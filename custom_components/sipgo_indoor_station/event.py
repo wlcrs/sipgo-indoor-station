@@ -13,13 +13,17 @@ from .coordinator import SipGoCoordinator
 from .entity import SipGoEntity
 
 EVENT_TYPES = [
-    "incoming_call",
+    "ring",
     "answered",
     "rejected",
     "cancelled",
     "ended",
     "failed",
 ]
+
+EVENT_NAME_MAP = {
+    "incoming_call": "ring",
+}
 
 
 async def async_setup_entry(
@@ -36,6 +40,8 @@ class SipGoDoorbellEventEntity(SipGoEntity, EventEntity):
 
     _attr_device_class = EventDeviceClass.DOORBELL
     _attr_event_types = EVENT_TYPES
+    _attr_name = None
+    # Kept for icons.json lookup; _attr_name = None intentionally uses the device name.
     _attr_translation_key = "doorbell"
 
     def __init__(self, coordinator: SipGoCoordinator) -> None:
@@ -48,10 +54,11 @@ class SipGoDoorbellEventEntity(SipGoEntity, EventEntity):
 
     @callback
     def _handle_event(self, event_name: str, event_data: dict[str, Any]) -> None:
-        if event_name not in EVENT_TYPES:
+        mapped = EVENT_NAME_MAP.get(event_name, event_name)
+        if mapped not in EVENT_TYPES:
             return
         self._trigger_event(
-            event_name,
+            mapped,
             {
                 "call_id": event_data.get("call_id"),
                 "reason": event_data.get("reason"),

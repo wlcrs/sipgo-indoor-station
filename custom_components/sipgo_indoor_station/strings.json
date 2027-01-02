@@ -73,7 +73,7 @@
         "state_attributes": {
           "event_type": {
             "state": {
-              "incoming_call": "Incoming call",
+              "ring": "Ring",
               "answered": "Answered",
               "rejected": "Rejected",
               "cancelled": "Cancelled",
