@@ -42,5 +42,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SipGoConfigEntry) -> boo
 
 async def async_unload_entry(hass: HomeAssistant, entry: SipGoConfigEntry) -> bool:
     """Unload a config entry."""
-    await entry.runtime_data.coordinator.async_stop_push()
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload_ok:
+        await entry.runtime_data.coordinator.async_stop_push()
+    return unload_ok
