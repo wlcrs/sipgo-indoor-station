@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -9,8 +10,10 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
-from .api import SipGoApiError, SipGoAuthError, SipGoClient
+from .api import SipGoApiError, SipGoAuthError, SipGoClient, normalize_base_url
 from .const import CONF_API_TOKEN, CONF_NAME, CONF_URL, DEFAULT_NAME, DEFAULT_URL, DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class SipGoConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -27,24 +30,30 @@ class SipGoConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            url = user_input[CONF_URL].strip().rstrip("/")
             name = (user_input.get(CONF_NAME) or DEFAULT_NAME).strip() or DEFAULT_NAME
             api_token = (user_input.get(CONF_API_TOKEN) or "").strip() or None
-
-            client = SipGoClient(self.hass, url, api_token)
             try:
-                await client.async_get_state()
-            except SipGoAuthError:
-                errors["base"] = "invalid_auth"
-            except SipGoApiError:
-                errors["base"] = "cannot_connect"
+                url = normalize_base_url(user_input[CONF_URL])
+            except ValueError:
+                errors["base"] = "invalid_url"
             else:
-                await self.async_set_unique_id(url)
-                self._abort_if_unique_id_configured()
-                data: dict[str, Any] = {CONF_URL: url, CONF_NAME: name}
-                if api_token:
-                    data[CONF_API_TOKEN] = api_token
-                return self.async_create_entry(title=name, data=data)
+                client = SipGoClient(self.hass, url, api_token)
+                try:
+                    await client.async_get_state()
+                except SipGoAuthError:
+                    errors["base"] = "invalid_auth"
+                except SipGoApiError:
+                    errors["base"] = "cannot_connect"
+                except Exception:
+                    _LOGGER.exception("Unexpected error connecting to %s", url)
+                    errors["base"] = "unknown"
+                else:
+                    await self.async_set_unique_id(url)
+                    self._abort_if_unique_id_configured()
+                    data: dict[str, Any] = {CONF_URL: url, CONF_NAME: name}
+                    if api_token:
+                        data[CONF_API_TOKEN] = api_token
+                    return self.async_create_entry(title=name, data=data)
 
         schema = vol.Schema(
             {
@@ -60,7 +69,7 @@ class SipGoConfigFlow(ConfigFlow, domain=DOMAIN):
         host = discovery_info.config.get("host")
         port = discovery_info.config.get("port", 8080)
         if not host:
-            return self.async_abort(reason="cannot_connect")
+            return self.async_abort(reason="invalid_discovery_info")
 
         url = f"http://{host}:{port}"
         raw_token = discovery_info.config.get("token")
@@ -94,6 +103,9 @@ class SipGoConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "invalid_auth"
             except SipGoApiError:
                 errors["base"] = "cannot_connect"
+            except Exception:
+                _LOGGER.exception("Unexpected error connecting to %s", self._discovered_url)
+                errors["base"] = "unknown"
             else:
                 data: dict[str, Any] = {CONF_URL: self._discovered_url, CONF_NAME: name}
                 if self._discovered_token:

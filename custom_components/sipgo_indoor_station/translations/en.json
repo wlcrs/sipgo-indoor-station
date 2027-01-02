@@ -18,12 +18,15 @@
       }
     },
     "error": {
-      "cannot_connect": "Unable to reach sipgo-indoor-station at that URL.",
-      "invalid_auth": "Invalid or missing API token."
+      "cannot_connect": "Unable to reach SIPGo Indoor Station at that URL.",
+      "invalid_auth": "Invalid or missing API token.",
+      "invalid_url": "Enter a valid http:// or https:// URL.",
+      "unknown": "Unexpected error."
     },
     "abort": {
       "already_configured": "This SIPGo Indoor Station instance is already configured.",
-      "cannot_connect": "Unable to reach the discovered sipgo-indoor-station app."
+      "cannot_connect": "Unable to reach the discovered SIPGo Indoor Station app.",
+      "invalid_discovery_info": "Received incomplete discovery information from the SIPGo Indoor Station app."
     }
   },
   "entity": {

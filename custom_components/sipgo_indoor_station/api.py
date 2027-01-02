@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 
@@ -20,6 +20,15 @@ class SipGoAuthError(SipGoApiError):
 
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)
+
+
+def normalize_base_url(raw_url: str) -> str:
+    """Validate and normalize an HTTP(S) base URL."""
+    url = raw_url.strip().rstrip("/")
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"Expected an http:// or https:// URL, got {raw_url!r}")
+    return url
 
 
 class SipGoClient:
@@ -46,9 +55,12 @@ class SipGoClient:
 
     def ws_url(self, path: str) -> str:
         url = self.http_url(path)
-        if url.startswith("https://"):
+        parsed = urlsplit(url)
+        if parsed.scheme == "https":
             return f"wss://{url.removeprefix('https://')}"
-        return f"ws://{url.removeprefix('http://')}"
+        if parsed.scheme == "http":
+            return f"ws://{url.removeprefix('http://')}"
+        raise ValueError(f"Unsupported URL scheme for WebSocket: {parsed.scheme!r}")
 
     async def async_get_state(self) -> dict[str, Any]:
         """Fetch current registration and call state."""
