@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1] - 2027-01-02
+
+### Added
+- Periodically re-probe configured TURN servers every hour (with fresh ephemeral credentials) and broadcast `turn_status` changes so Home Assistant raises and auto-clears the Repair issue live without restarting the app.
+
+### Changed
+- Log unchanged healthy periodic TURN checks at `DEBUG` instead of `INFO`.
+
 ## [0.3.0] - 2027-01-02
 
 ### Added

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.1] - 2027-01-02
+
+### App
+- Re-probe configured TURN servers **hourly** after startup (using fresh ephemeral credentials each time), broadcasting `turn_status` changes so Home Assistant raises the Repair issue on outage and auto-clears it on recovery without restarting the app.
+- Quiet unchanged healthy periodic TURN checks (`DEBUG` instead of `INFO`).
+- Updated `docs/coturn.md` for Coturn 4.19+: added `cap_add: [NET_BIND_SERVICE]` (required by `/usr/bin/turnserver` file capabilities), removed deprecated options (`no-tlsv1`, `no-tlsv1_1`, `no-cli`, `no-loopback-peers`), added `pidfile=/tmp/turnserver.pid` + `/tmp` tmpfs, switched to `./certs:/etc/coturn/certs:ro`, and documented a Let's Encrypt deploy hook.
+
+### Integration
+- No integration changes.
+
 ## [0.3.0] - 2027-01-02
 
 ### App
