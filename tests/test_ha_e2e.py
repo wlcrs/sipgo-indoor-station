@@ -193,7 +193,7 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         camera_comp: EntityComponent[Any] = hass.data["camera"]
         camera_entity = camera_comp.get_entity("camera.doorbell")
         assert camera_entity is not None
-        assert camera_entity.camera_entity_capabilities.two_way_audio is False
+        assert camera_entity.camera_entity_capabilities.two_way_audio is True
 
         # Opening WebRTC while idle should emit a clean WebRTCError.
         webrtc_msgs: list[Any] = []
@@ -361,7 +361,7 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         await hangup_task
         await _wait_for_state(hass, "binary_sensor.doorbell_in_call", "off")
         await _wait_for_state(hass, "sensor.doorbell_call_state", "ended")
-        assert camera_entity.camera_entity_capabilities.two_way_audio is False
+        assert camera_entity.camera_entity_capabilities.two_way_audio is True
 
         # 5. Second call rejected from Home Assistant button entity
         invite2 = "\r\n".join([

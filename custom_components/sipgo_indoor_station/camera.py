@@ -51,6 +51,7 @@ async def async_setup_entry(
 class SipGoDoorbellCamera(SipGoEntity, Camera):
     """Doorbell camera bridging HA native WebRTC two-way audio to sipgo-indoor-station."""
 
+    _attr_camera_entity_capabilities = CameraEntityCapabilities(two_way_audio=True)
     _attr_name = None
     _attr_supported_features = CameraEntityFeature.STREAM
     _attr_translation_key = "doorbell"
@@ -59,17 +60,6 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
         SipGoEntity.__init__(self, coordinator, "camera")
         Camera.__init__(self)
         self._sessions: dict[str, _WebRTCSession] = {}
-        self._update_capabilities()
-
-    def _update_capabilities(self) -> None:
-        call_state = self.state_data.get("call_state")
-        two_way = call_state in {"ringing", "answered"}
-        self._attr_camera_entity_capabilities = CameraEntityCapabilities(two_way_audio=two_way)
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        self._update_capabilities()
-        super()._handle_coordinator_update()
 
     @callback
     def _async_get_webrtc_client_configuration(self) -> WebRTCClientConfiguration:
