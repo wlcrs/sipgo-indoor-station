@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from datetime import timedelta
+import ipaddress
+import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 from aiohttp import WSMsgType
@@ -22,6 +24,44 @@ LOGGER = logging.getLogger(__name__)
 RECONNECT_DELAY_SECONDS = 3.0
 WS_TIMEOUT_SECONDS = 10.0
 WS_TIMEOUT = aiohttp.ClientWSTimeout(ws_close=WS_TIMEOUT_SECONDS)
+
+
+def _configuration_url_from_source(source: Any) -> str | None:
+    """Build a configuration URL from a SIP registration source address."""
+    if not isinstance(source, str):
+        return None
+    raw = source.strip()
+    if not raw:
+        return None
+    try:
+        ip = ipaddress.ip_address(raw)
+        host = f"[{ip}]" if ip.version == 6 else str(ip)
+        return f"http://{host}"
+    except ValueError:
+        pass
+    try:
+        hostname = urlsplit(f"//{raw}").hostname
+    except ValueError:
+        return None
+    if not hostname:
+        return None
+    try:
+        ip = ipaddress.ip_address(hostname)
+        host = f"[{ip}]" if ip.version == 6 else str(ip)
+    except ValueError:
+        host = hostname
+    return f"http://{host}"
+
+
+def extract_device_metadata(state_data: dict[str, Any]) -> dict[str, Any]:
+    """Extract normalized device registry metadata from bridge state."""
+    return {
+        "manufacturer": state_data.get("device_manufacturer") or "SIPGo Indoor Station",
+        "model": state_data.get("device_model") or "SIP/WebRTC Doorbell Bridge",
+        "sw_version": state_data.get("device_sw_version") or state_data.get("version"),
+        "serial_number": state_data.get("device_serial_number"),
+        "configuration_url": _configuration_url_from_source(state_data.get("registration_source")),
+    }
 
 
 class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -78,37 +118,18 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _sync_device_registry(self, state_data: dict[str, Any]) -> None:
         """Keep the HA device registry entry updated when doorbell metadata arrives."""
-        meta = (
-            state_data.get("device_manufacturer"),
-            state_data.get("device_model"),
-            state_data.get("device_sw_version"),
-            state_data.get("device_serial_number"),
-            state_data.get("registration_source"),
-        )
-        if meta == self._last_device_meta:
+        metadata = extract_device_metadata(state_data)
+        meta_key = tuple(metadata.values())
+        if meta_key == self._last_device_meta:
             return
-        self._last_device_meta = meta
+        self._last_device_meta = meta_key
 
         device_reg = dr.async_get(self.hass)
         device = device_reg.async_get_device_by_identifier((DOMAIN, self.entry_id), self.entry_id)
         if device is None:
             return
 
-        source = state_data.get("registration_source")
-        configuration_url: str | None = None
-        if isinstance(source, str) and source:
-            host = source.rsplit(":", 1)[0].strip("[]")
-            if host:
-                configuration_url = f"http://{host}"
-
-        device_reg.async_update_device(
-            device.id,
-            manufacturer=state_data.get("device_manufacturer") or "SIPGo Indoor Station",
-            model=state_data.get("device_model") or "SIP/WebRTC Doorbell Bridge",
-            sw_version=state_data.get("device_sw_version") or state_data.get("version"),
-            serial_number=state_data.get("device_serial_number"),
-            configuration_url=configuration_url,
-        )
+        device_reg.async_update_device(device.id, **metadata)
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:

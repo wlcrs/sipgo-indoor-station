@@ -8,31 +8,15 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import SipGoCoordinator
+from .coordinator import SipGoCoordinator, extract_device_metadata
 
 
 def build_device_info(entry_id: str, device_name: str, state_data: dict[str, Any]) -> DeviceInfo:
     """Build Home Assistant DeviceInfo from sipgo-indoor-station state."""
-    manufacturer = state_data.get("device_manufacturer") or "SIPGo Indoor Station"
-    model = state_data.get("device_model") or "SIP/WebRTC Doorbell Bridge"
-    sw_version = state_data.get("device_sw_version") or state_data.get("version")
-    serial_number = state_data.get("device_serial_number")
-
-    configuration_url: str | None = None
-    source = state_data.get("registration_source")
-    if isinstance(source, str) and source:
-        host = source.rsplit(":", 1)[0].strip("[]")
-        if host:
-            configuration_url = f"http://{host}"
-
     return DeviceInfo(
         identifiers={(DOMAIN, entry_id)},
         name=device_name,
-        manufacturer=manufacturer,
-        model=model,
-        sw_version=sw_version,
-        serial_number=serial_number,
-        configuration_url=configuration_url,
+        **extract_device_metadata(state_data),
     )
 
 
