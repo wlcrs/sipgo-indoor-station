@@ -17,6 +17,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.camera import WebRTCError
+from homeassistant.components.camera.const import DATA_COMPONENT as CAMERA_DATA_COMPONENT
 from homeassistant.config_entries import SOURCE_HASSIO
 from homeassistant.const import CONF_NAME, CONF_URL
 from homeassistant.core import HomeAssistant
@@ -182,8 +183,13 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-        # Wait briefly for /api/ws listener to attach.
-        await asyncio.sleep(0.15)
+        # Wait until the coordinator's /api/ws task attaches.
+        coordinator = entry.runtime_data.coordinator
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if coordinator.data is not None and coordinator._ws_task is not None:
+                break
+            await asyncio.sleep(0.02)
 
         # Initial idle entity states.
         await _wait_for_state(hass, "binary_sensor.doorbell_registered", "off")
@@ -191,7 +197,7 @@ async def test_doorbell_wired_into_home_assistant(hass: HomeAssistant) -> None:
         await _wait_for_state(hass, "binary_sensor.doorbell_in_call", "off")
         await _wait_for_state(hass, "sensor.doorbell_call_state", "idle")
 
-        camera_comp: EntityComponent[Any] = hass.data["camera"]
+        camera_comp: EntityComponent[Any] = hass.data[CAMERA_DATA_COMPONENT]
         camera_entity = camera_comp.get_entity("camera.doorbell")
         assert camera_entity is not None
         assert camera_entity.camera_entity_capabilities.two_way_audio is True
