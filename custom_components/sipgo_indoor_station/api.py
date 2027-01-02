@@ -15,15 +15,27 @@ class SipGoApiError(Exception):
     """Raised when a request to sipgo-indoor-station fails."""
 
 
+class SipGoAuthError(SipGoApiError):
+    """Raised when authentication with sipgo-indoor-station fails."""
+
+
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)
 
 
 class SipGoClient:
     """Thin async client for the sipgo-indoor-station HTTP and WebSocket API."""
 
-    def __init__(self, hass: HomeAssistant, base_url: str) -> None:
+    def __init__(self, hass: HomeAssistant, base_url: str, api_token: str | None = None) -> None:
         self.hass = hass
         self.base_url = base_url.rstrip("/")
+        self.api_token = api_token.strip() if api_token else None
+
+    @property
+    def auth_headers(self) -> dict[str, str]:
+        """Return HTTP/WebSocket authorization headers when a bearer token is configured."""
+        if not self.api_token:
+            return {}
+        return {"Authorization": f"Bearer {self.api_token}"}
 
     @property
     def session(self) -> aiohttp.ClientSession:
@@ -42,7 +54,9 @@ class SipGoClient:
         """Fetch current registration and call state."""
         url = self.http_url("/api/state")
         try:
-            async with self.session.get(url, timeout=REQUEST_TIMEOUT) as response:
+            async with self.session.get(url, headers=self.auth_headers, timeout=REQUEST_TIMEOUT) as response:
+                if response.status in (401, 403):
+                    raise SipGoAuthError(f"GET /api/state unauthorized: {response.status}")
                 if response.status >= 400:
                     body = await response.text()
                     raise SipGoApiError(f"GET /api/state failed: {response.status} {body}")
@@ -57,7 +71,9 @@ class SipGoClient:
         """Fetch WebRTC ICE server configuration from the app."""
         url = self.http_url("/webrtc/config")
         try:
-            async with self.session.get(url, timeout=REQUEST_TIMEOUT) as response:
+            async with self.session.get(url, headers=self.auth_headers, timeout=REQUEST_TIMEOUT) as response:
+                if response.status in (401, 403):
+                    raise SipGoAuthError(f"GET /webrtc/config unauthorized: {response.status}")
                 if response.status >= 400:
                     body = await response.text()
                     raise SipGoApiError(f"GET /webrtc/config failed: {response.status} {body}")
@@ -72,7 +88,9 @@ class SipGoClient:
         """Send a call control command (answer, reject, hangup)."""
         url = self.http_url(f"/api/{command}")
         try:
-            async with self.session.post(url, timeout=REQUEST_TIMEOUT) as response:
+            async with self.session.post(url, headers=self.auth_headers, timeout=REQUEST_TIMEOUT) as response:
+                if response.status in (401, 403):
+                    raise SipGoAuthError(f"POST /api/{command} unauthorized: {response.status}")
                 try:
                     payload = await response.json()
                 except (aiohttp.ContentTypeError, ValueError):

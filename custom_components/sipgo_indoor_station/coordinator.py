@@ -164,6 +164,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 async with asyncio.timeout(WS_TIMEOUT_SECONDS):
                     ws = await self.client.session.ws_connect(
                         ws_url,
+                        headers=self.client.auth_headers,
                         heartbeat=30.0,
                         timeout=WS_TIMEOUT,
                     )

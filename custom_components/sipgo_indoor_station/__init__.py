@@ -8,7 +8,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .api import SipGoClient
-from .const import CONF_NAME, CONF_URL, DEFAULT_NAME, PLATFORMS
+from .const import CONF_API_TOKEN, CONF_NAME, CONF_URL, DEFAULT_NAME, PLATFORMS
 from .coordinator import SipGoCoordinator
 
 
@@ -25,7 +25,7 @@ type SipGoConfigEntry = ConfigEntry[SipGoRuntimeData]
 
 async def async_setup_entry(hass: HomeAssistant, entry: SipGoConfigEntry) -> bool:
     """Set up SIPGo Indoor Station from a config entry."""
-    client = SipGoClient(hass, entry.data[CONF_URL])
+    client = SipGoClient(hass, entry.data[CONF_URL], entry.data.get(CONF_API_TOKEN))
     coordinator = SipGoCoordinator(
         hass,
         client,
