@@ -36,7 +36,18 @@
       "in_call": { "name": "In call" }
     },
     "sensor": {
-      "call_state": { "name": "Call state" },
+      "call_state": {
+        "name": "Call state",
+        "state": {
+          "idle": "Idle",
+          "ringing": "Ringing",
+          "answered": "Answered",
+          "rejected": "Rejected",
+          "cancelled": "Cancelled",
+          "ended": "Ended",
+          "failed": "Failed"
+        }
+      },
       "audio_codec": { "name": "Audio codec" }
     },
     "button": {

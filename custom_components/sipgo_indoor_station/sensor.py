@@ -5,13 +5,24 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorEntityDescription
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import SipGoConfigEntry
 from .coordinator import SipGoCoordinator
 from .entity import SipGoEntity
+
+CALL_STATES = [
+    "idle",
+    "ringing",
+    "answered",
+    "rejected",
+    "cancelled",
+    "ended",
+    "failed",
+]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -25,11 +36,14 @@ DESCRIPTIONS: tuple[SipGoSensorDescription, ...] = (
     SipGoSensorDescription(
         key="call_state",
         translation_key="call_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=CALL_STATES,
         field="call_state",
     ),
     SipGoSensorDescription(
         key="audio_codec",
         translation_key="audio_codec",
+        entity_category=EntityCategory.DIAGNOSTIC,
         field="selected_audio_codec",
     ),
 )
