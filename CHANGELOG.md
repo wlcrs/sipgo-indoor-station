@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.2.0] - 2027-01-02
+
+### App
+- Added bearer token authentication on HTTP and WebSocket API endpoints when binding outside localhost (not required on loopback; auto-generated and persisted to `/data/api_token` in Home Assistant app mode and shared automatically via Supervisor discovery).
+- Allowed verified Home Assistant Ingress proxy requests (`172.30.32.2` with `X-Ingress-Path`) and restricted WebSocket `CheckOrigin` to same-origin (or Ingress `X-Forwarded-Host`).
+- Added Coturn `use-auth-secret` ephemeral HMAC-SHA1 TURN credential support via `webrtc_turn_secret` / `webrtc_turn_credential_ttl` (env: `WEBRTC_TURN_SECRET` / `WEBRTC_TURN_CREDENTIAL_TTL`), returning `expiresAt` from `/webrtc/config` while keeping static `webrtc_turn_username` / `webrtc_turn_password` as a fallback.
+- Added friendly Home Assistant app configuration UI labels/descriptions (`translations/en.yaml`) and an in-app **Documentation** tab (`DOCS.md`), plus a hardened Docker Compose Coturn setup guide (`docs/coturn.md`).
+
+### Integration
+- Added optional bearer token support (`api_token`) with automatic handoff and updates from Supervisor discovery.
+- Forwarded app-configured STUN/TURN servers from `/webrtc/config` to Home Assistant's WebRTC client and proactively refreshed ephemeral credentials before `expiresAt`.
+- Added doorbell `EventEntity` (`event.doorbell`, mapping `incoming_call` → `ring` for HA 2027.4 compatibility) alongside the existing `sipgo_indoor_station_event` bus event, and preserved `command` on `command_rejected` events.
+- Added a reconfigure flow (`async_step_reconfigure`) and redacted config entry diagnostics (`diagnostics.py`).
+- Added state-aware button availability with translated `HomeAssistantError` exceptions, `ENUM` device class + translated options on `sensor.call_state`, and `EntityCategory.DIAGNOSTIC` on `binary_sensor.registered` and `sensor.audio_codec`.
+- Fixed WebSocket offer-send leak, session cleanup race condition, missing 10s HTTP/WS timeouts, unload stop ordering, malformed JSON handling on HTTP/WS, Supervisor discovery `unique_id` matching (`discovery_info.uuid` + URL dedup), device registry `sw_version` cache staleness, and IPv6 `registration_source` parsing.
+- Improved WebSocket reconnects with exponential backoff, jitter, disconnect availability updates, and non-blocking ICE config refresh.
+- Switched `manifest.json` `integration_type` to `"device"`, always declared `two_way_audio=True` to avoid entity registry churn, scoped background tasks to `config_entry`, migrated `config_flow.py` schemas to `probatio`, added URL scheme validation and `flow_title`/translation polish, and added unit tests plus `ruff`, `ty`, and `prek` hooks running in CI.
+
+### Upgrade Notes
+- Standalone deployments binding `LISTEN_ADDRESS` to a non-loopback address (such as `0.0.0.0`) must now set `API_TOKEN`. Loopback binds require no token, and Home Assistant app installs auto-generate and share `/data/api_token` automatically.
+
 ## [0.1.6] - 2027-01-02
 
 ### App

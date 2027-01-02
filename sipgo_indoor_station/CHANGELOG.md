@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0] - 2027-01-02
+
+### Added
+- Bearer token authentication on HTTP and WebSocket API endpoints when binding outside localhost (auto-generated and persisted to `/data/api_token` in Home Assistant app mode and shared automatically via Supervisor discovery; loopback binds require no token).
+- Support for Coturn `use-auth-secret` ephemeral HMAC-SHA1 TURN credentials via `webrtc_turn_secret` and `webrtc_turn_credential_ttl` (default `3600`s), returning `expiresAt` from `/webrtc/config` while keeping static credentials as a fallback.
+- Friendly Home Assistant configuration labels/descriptions (`translations/en.yaml`) and in-app documentation (`DOCS.md`).
+
+### Changed
+- Restrict WebSocket `CheckOrigin` to same-origin requests (and verified Home Assistant Ingress `X-Forwarded-Host`), while allowing unauthenticated access for HA Ingress proxy requests (`172.30.32.2` with `X-Ingress-Path`).
+- **Breaking (standalone only):** non-loopback standalone deployments must now configure `API_TOKEN`.
+
 ## [0.1.6] - 2027-01-02
 
 ### Changed
