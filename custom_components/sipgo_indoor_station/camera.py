@@ -96,8 +96,15 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
         ws_url = self.coordinator.client.ws_url("/webrtc/ws")
         try:
             ws = await self.coordinator.client.session.ws_connect(ws_url, heartbeat=30.0)
+        except (aiohttp.ClientError, TimeoutError) as err:
+            send_message(WebRTCError("webrtc_connect_failed", str(err)))
+            return
+
+        try:
             await ws.send_json({"type": "offer", "sdp": offer_sdp})
         except (aiohttp.ClientError, TimeoutError) as err:
+            if not ws.closed:
+                await ws.close()
             send_message(WebRTCError("webrtc_connect_failed", str(err)))
             return
 
