@@ -114,9 +114,36 @@ func New(
 
 // Start listens on UDP listen_address:sip_port until ctx is cancelled.
 func (s *Server) Start(ctx context.Context) error {
+	go s.watchExpiredRegistrations(ctx)
 	addr := net.JoinHostPort(s.cfg.ListenAddress, strconv.Itoa(s.cfg.SIPPort))
 	slog.Info("sip_server_started", "addr", addr)
 	return s.srv.ListenAndServe(ctx, "udp", addr)
+}
+
+func (s *Server) watchExpiredRegistrations(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for _, reg := range s.registrations.PruneExpired() {
+				slog.Warn(
+					"registration_expired",
+					"username", reg.Username,
+					"contact", reg.ContactURI,
+					"source", fmt.Sprintf("%s:%d", reg.SourceIP, reg.SourcePort),
+					"expired_at", time.Unix(int64(reg.ExpiresAt), 0).UTC().Format(time.RFC3339),
+				)
+				s.emit("registration_removed", "", map[string]any{
+					"username": reg.Username,
+					"source":   fmt.Sprintf("%s:%d", reg.SourceIP, reg.SourcePort),
+					"reason":   "expired",
+				})
+			}
+		}
+	}
 }
 
 // Close shuts down the underlying sipgo user agent.
@@ -219,21 +246,34 @@ func (s *Server) handleRegister(req *sip.Request, tx sip.ServerTransaction) {
 	srcIP, srcPort := splitHostPort(req.Source())
 	userAgent := headerValue(req, "User-Agent")
 
+	prev := s.registrations.Get(user.Username)
 	reg := s.registrations.Register(user.Username, contactURI, srcIP, srcPort, userAgent, &expires)
 	if reg != nil {
-		slog.Info(
-			"registration_success",
-			"username", user.Username,
-			"contact", contactURI,
-			"source", req.Source(),
-			"expires_at", reg.ExpiresAt,
-		)
-		s.emit("registration_success", "", map[string]any{
-			"username":    user.Username,
-			"contact_uri": contactURI,
-			"source":      req.Source(),
-			"user_agent":  userAgent,
-		})
+		expiresAt := time.Unix(int64(reg.ExpiresAt), 0).UTC().Format(time.RFC3339)
+		changed := prev == nil || prev.ContactURI != contactURI || prev.SourceIP != srcIP || prev.SourcePort != srcPort || ptrString(prev.UserAgent) != userAgent
+		if changed {
+			slog.Info(
+				"registration_success",
+				"username", user.Username,
+				"contact", contactURI,
+				"source", req.Source(),
+				"expires_at", expiresAt,
+			)
+			s.emit("registration_success", "", map[string]any{
+				"username":    user.Username,
+				"contact_uri": contactURI,
+				"source":      req.Source(),
+				"user_agent":  userAgent,
+			})
+		} else {
+			slog.Debug(
+				"registration_renewed",
+				"username", user.Username,
+				"contact", contactURI,
+				"source", req.Source(),
+				"expires_at", expiresAt,
+			)
+		}
 	} else {
 		slog.Info("registration_removed", "username", user.Username, "source", req.Source())
 		s.emit("registration_removed", "", map[string]any{
@@ -816,6 +856,13 @@ func headerValue(req *sip.Request, name string) string {
 		return ""
 	}
 	return h.Value()
+}
+
+func ptrString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func splitHostPort(addr string) (string, int) {

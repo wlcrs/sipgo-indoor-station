@@ -96,16 +96,11 @@ func (r *Registry) Unregister(username string) {
 // Get returns the active registration for username, or nil if missing/expired.
 func (r *Registry) Get(username string) *Registration {
 	now := float64(r.nowFn().UnixNano()) / 1e9
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 
 	reg, ok := r.registrations[username]
-	if !ok {
-		return nil
-	}
-	if reg.ExpiresAt < now {
-		delete(r.registrations, username)
-		r.saveLocked()
+	if !ok || reg.ExpiresAt < now {
 		return nil
 	}
 	return &reg
@@ -114,15 +109,12 @@ func (r *Registry) Get(username string) *Registration {
 // FindBySource finds an active registration matching sourceIP and sourcePort.
 func (r *Registry) FindBySource(sourceIP string, sourcePort int) *Registration {
 	now := float64(r.nowFn().UnixNano()) / 1e9
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 
-	dirty := false
 	var match *Registration
-	for user, reg := range r.registrations {
+	for _, reg := range r.registrations {
 		if reg.ExpiresAt < now {
-			delete(r.registrations, user)
-			dirty = true
 			continue
 		}
 		if reg.SourceIP == sourceIP && reg.SourcePort == sourcePort {
@@ -130,32 +122,42 @@ func (r *Registry) FindBySource(sourceIP string, sourcePort int) *Registration {
 			match = &cp
 		}
 	}
-	if dirty {
-		r.saveLocked()
-	}
 	return match
 }
 
 // Active returns all unexpired registrations.
 func (r *Registry) Active() []Registration {
 	now := float64(r.nowFn().UnixNano()) / 1e9
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 
-	dirty := false
 	var out []Registration
-	for user, reg := range r.registrations {
+	for _, reg := range r.registrations {
 		if reg.ExpiresAt < now {
-			delete(r.registrations, user)
-			dirty = true
 			continue
 		}
 		out = append(out, reg)
 	}
-	if dirty {
+	return out
+}
+
+// PruneExpired removes expired registrations, persists the store if changed, and returns the dropped entries.
+func (r *Registry) PruneExpired() []Registration {
+	now := float64(r.nowFn().UnixNano()) / 1e9
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	var expired []Registration
+	for user, reg := range r.registrations {
+		if reg.ExpiresAt < now {
+			expired = append(expired, reg)
+			delete(r.registrations, user)
+		}
+	}
+	if len(expired) > 0 {
 		r.saveLocked()
 	}
-	return out
+	return expired
 }
 
 func (r *Registry) load() {
