@@ -6,6 +6,7 @@ import asyncio
 from datetime import timedelta
 import ipaddress
 import logging
+import random
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -23,6 +24,7 @@ from .const import DOMAIN
 
 LOGGER = logging.getLogger(__name__)
 RECONNECT_DELAY_SECONDS = 3.0
+RECONNECT_MAX_DELAY_SECONDS = 60.0
 WS_TIMEOUT_SECONDS = 10.0
 WS_TIMEOUT = aiohttp.ClientWSTimeout(ws_close=WS_TIMEOUT_SECONDS)
 
@@ -170,6 +172,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _listen_loop(self) -> None:
         ws_url = self.client.ws_url("/api/ws")
+        delay = RECONNECT_DELAY_SECONDS
         while not self._stopping:
             try:
                 async with asyncio.timeout(WS_TIMEOUT_SECONDS):
@@ -179,9 +182,14 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         heartbeat=30.0,
                         timeout=WS_TIMEOUT,
                     )
+                delay = RECONNECT_DELAY_SECONDS
                 async with ws:
                     LOGGER.debug("Connected to sipgo state WebSocket at %s", ws_url)
-                    await self.async_refresh_webrtc_config()
+                    self.config_entry.async_create_background_task(
+                        self.hass,
+                        self.async_refresh_webrtc_config(),
+                        name=f"{DOMAIN}_webrtc_cfg_{self.entry_id}",
+                    )
                     async for msg in ws:
                         if msg.type is not WSMsgType.TEXT:
                             continue
@@ -208,10 +216,15 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                         "data": payload.get("data", {}),
                                     },
                                 )
+                if not self._stopping:
+                    self.async_set_update_error(SipGoApiError("State WebSocket connection closed"))
             except asyncio.CancelledError:
                 raise
             except (aiohttp.ClientError, TimeoutError, ValueError) as err:
                 LOGGER.debug("sipgo state WebSocket disconnected (%s): %s", ws_url, err)
+                if not self._stopping:
+                    self.async_set_update_error(err)
 
             if not self._stopping:
-                await asyncio.sleep(RECONNECT_DELAY_SECONDS)
+                await asyncio.sleep(delay * random.uniform(0.8, 1.2))
+                delay = min(delay * 2, RECONNECT_MAX_DELAY_SECONDS)
