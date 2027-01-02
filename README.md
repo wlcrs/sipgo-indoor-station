@@ -6,7 +6,7 @@ Answer your SIP video doorbell and talk back directly from **Home Assistant** �
 
 It ships as two pieces inside this single repository:
 1. **Home Assistant App** — receives SIP calls from your doorbell and bridges audio/video to your browser or phone.
-2. **Home Assistant Integration (HACS)** — adds camera, ringing/call sensors, buttons, and doorbell events to Home Assistant.
+2. **Home Assistant Integration (Marketplace)** — adds camera, ringing/call sensors, buttons, and doorbell events to Home Assistant.
 
 ---
 
@@ -73,9 +73,9 @@ Menu names vary slightly by firmware, but typically:
 #### Verify the doorbell connected
 Open the **Doorbell SIP** panel in your Home Assistant sidebar (or check the app logs). Once your doorbell registers, the status will switch to **Registered** — try pressing the doorbell button to verify it changes to **ringing**.
 
-### Step 4: Install the Integration (HACS)
+### Step 4: Install the Integration (Marketplace)
 
-1. Open **HACS** in Home Assistant.
+1. Open **Marketplace** in Home Assistant.
 2. Click the **⋮** menu (top right) → **Custom repositories**.
 3. Add `https://github.com/wlcrs/sipgo-indoor-station` with type **Integration**.
 4. Install **SIPGo Indoor Station** and **restart Home Assistant**.
@@ -136,7 +136,7 @@ On your home Wi-Fi, calls work out of the box. Over mobile data or restrictive g
 - **No "Start talking" button or microphone is blocked:**
   - Verify **Two-way audio** is enabled under *Settings → System → Labs*.
   - Browsers block microphone access on plain HTTP — use **HTTPS** (or Companion App **2026.12.1+** on Android / **2026.10.3+** on iOS).
-- **Can I use the app without HACS?**
+- **Can I use the app without the Marketplace integration?**
   - Yes — the built-in **Doorbell SIP** sidebar panel lets you test and answer calls directly, though you won't get Home Assistant entities, automations, or ring notifications.
 - **Do I need to keep my existing RTSP camera?**
   - Yes, keep it for 24/7 preview, recording, and snapshots. Use this integration alongside it for ringing detection and two-way talk.

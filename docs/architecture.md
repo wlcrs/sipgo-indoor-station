@@ -7,7 +7,7 @@ Technical overview, repository layout, API endpoints, and standalone development
 ```text
 sipgo-indoor-station/
 ├── repository.yaml                  # Home Assistant App Store metadata
-├── hacs.json                        # HACS integration metadata
+├── hacs.json                        # Marketplace integration metadata
 ├── pyproject.toml                   # Python test, ruff, and ty configuration
 ├── prek.toml                        # Pre-commit hook configuration (ruff + ty)
 ├── docs/
@@ -15,7 +15,7 @@ sipgo-indoor-station/
 │   ├── coturn.md                    # Hardened Docker Compose Coturn setup
 │   └── dashboard-and-notifications.md
 ├── custom_components/
-│   └── sipgo_indoor_station/        # HACS custom integration (HA 2026.11+)
+│   └── sipgo_indoor_station/        # Marketplace custom integration (HA 2026.11+)
 └── sipgo_indoor_station/            # Pure-Go Home Assistant App (zero CGo)
     ├── config.yaml                  # Supervisor app manifest & options schema
     ├── translations/en.yaml         # App configuration UI labels & descriptions
