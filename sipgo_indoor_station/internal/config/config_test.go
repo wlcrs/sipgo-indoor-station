@@ -67,3 +67,36 @@ func TestLoadFromMissingOptionsUsesStandaloneDefaults(t *testing.T) {
 		t.Fatalf("expected default STUN server %q, got %+v", DefaultSTUNServer, cfg.WebRTCSTUNServers)
 	}
 }
+
+func TestResolveAPITokenPolicy(t *testing.T) {
+	// Loopback does not require a token.
+	tok, err := ResolveAPIToken(Config{ListenAddress: "127.0.0.1"})
+	if err != nil || tok != "" {
+		t.Fatalf("expected empty token for loopback, got %q err=%v", tok, err)
+	}
+	tok, err = ResolveAPIToken(Config{ListenAddress: "localhost"})
+	if err != nil || tok != "" {
+		t.Fatalf("expected empty token for localhost, got %q err=%v", tok, err)
+	}
+
+	// Non-loopback standalone requires explicit API_TOKEN.
+	if _, err := ResolveAPIToken(Config{ListenAddress: "0.0.0.0"}); err == nil {
+		t.Fatal("expected error for non-loopback standalone without API_TOKEN")
+	}
+	tok, err = ResolveAPIToken(Config{ListenAddress: "0.0.0.0", APIToken: "my-secret"})
+	if err != nil || tok != "my-secret" {
+		t.Fatalf("expected explicit token, got %q err=%v", tok, err)
+	}
+
+	// HA mode auto-generates and persists token across calls.
+	tokenPath := filepath.Join(t.TempDir(), "api_token")
+	cfg := Config{ListenAddress: "0.0.0.0", HAMode: true, APITokenPath: tokenPath}
+	first, err := ResolveAPIToken(cfg)
+	if err != nil || len(first) != 64 {
+		t.Fatalf("expected 64-hex auto-generated token, got %q err=%v", first, err)
+	}
+	second, err := ResolveAPIToken(cfg)
+	if err != nil || second != first {
+		t.Fatalf("expected persisted token %q, got %q err=%v", first, second, err)
+	}
+}

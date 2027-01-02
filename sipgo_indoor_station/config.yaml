@@ -38,6 +38,7 @@ options:
   webrtc_turn_username: ""
   webrtc_turn_password: ""
   webrtc_ice_transport_policy: all
+  api_token: ""
   log_level: info
 schema:
   local_address: str
@@ -50,4 +51,5 @@ schema:
   webrtc_turn_username: str
   webrtc_turn_password: password
   webrtc_ice_transport_policy: list(all|relay)
+  api_token: password
   log_level: list(info|debug)

@@ -58,3 +58,105 @@ func TestHealthAndStateAndStaticIngressAssets(t *testing.T) {
 		t.Fatalf("expected Cache-Control: no-cache, got %q", rec.Header().Get("Cache-Control"))
 	}
 }
+
+func TestBearerAuthAndIngressAndCheckOrigin(t *testing.T) {
+	srv := New(config.Config{
+		ListenAddress: "0.0.0.0",
+		HTTPPort:      8080,
+		APIToken:      "top-secret",
+		HAMode:        true,
+	}, events.NewBus(), stubController{})
+	handler := srv.httpServer.Handler
+
+	// /healthz stays unauthenticated.
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from /healthz, got %d", rec.Code)
+	}
+
+	// /api/state requires bearer token.
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", rec.Code)
+	}
+
+	// Wrong token rejected.
+	req := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	req.Header.Set("Authorization", "Bearer wrong")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with wrong token, got %d", rec.Code)
+	}
+
+	// Valid bearer token accepted.
+	req = httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	req.Header.Set("Authorization", "Bearer top-secret")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid bearer token, got %d", rec.Code)
+	}
+
+	// Spoofed X-Ingress-Path from non-Ingress IP rejected.
+	req = httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	req.RemoteAddr = "192.168.1.50:12345"
+	req.Header.Set("X-Ingress-Path", "/api/hassio_ingress/abc")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for spoofed ingress header, got %d", rec.Code)
+	}
+
+	// Real HA Ingress proxy request allowed without token.
+	req = httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	req.RemoteAddr = "172.30.32.2:45678"
+	req.Header.Set("X-Ingress-Path", "/api/hassio_ingress/abc")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for HA Ingress proxy request, got %d", rec.Code)
+	}
+
+	// Query token only accepted on WebSocket endpoints.
+	req = httptest.NewRequest(http.MethodGet, "/api/state?token=top-secret", nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for query token on HTTP endpoint, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/ws?token=top-secret", nil)
+	if !srv.isAuthorized(req) {
+		t.Fatal("expected query token to be accepted on /api/ws")
+	}
+
+	// WebSocket Origin validation.
+	noOrigin := httptest.NewRequest(http.MethodGet, "/api/ws", nil)
+	noOrigin.Host = "doorbell:8080"
+	if !srv.checkOrigin(noOrigin) {
+		t.Fatal("expected empty Origin to be allowed")
+	}
+	sameOrigin := httptest.NewRequest(http.MethodGet, "/api/ws", nil)
+	sameOrigin.Host = "doorbell:8080"
+	sameOrigin.Header.Set("Origin", "http://doorbell:8080")
+	if !srv.checkOrigin(sameOrigin) {
+		t.Fatal("expected same-origin request to be allowed")
+	}
+	crossOrigin := httptest.NewRequest(http.MethodGet, "/api/ws", nil)
+	crossOrigin.Host = "doorbell:8080"
+	crossOrigin.Header.Set("Origin", "https://evil.example")
+	if srv.checkOrigin(crossOrigin) {
+		t.Fatal("expected cross-origin request to be rejected")
+	}
+	ingressOrigin := httptest.NewRequest(http.MethodGet, "/api/ws", nil)
+	ingressOrigin.RemoteAddr = "172.30.32.2:45678"
+	ingressOrigin.Host = "doorbell:8080"
+	ingressOrigin.Header.Set("X-Ingress-Path", "/api/hassio_ingress/abc")
+	ingressOrigin.Header.Set("X-Forwarded-Host", "ha.local:8123")
+	ingressOrigin.Header.Set("Origin", "http://ha.local:8123")
+	if !srv.checkOrigin(ingressOrigin) {
+		t.Fatal("expected Ingress forwarded-host origin to be allowed")
+	}
+}

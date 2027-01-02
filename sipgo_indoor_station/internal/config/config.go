@@ -1,9 +1,14 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -11,6 +16,7 @@ import (
 const (
 	Version              = "0.1.6"
 	DefaultHAOptionsPath = "/data/options.json"
+	DefaultAPITokenPath  = "/data/api_token"
 	DefaultSTUNServer    = "stun:stun.l.google.com:19302"
 )
 
@@ -37,6 +43,9 @@ type Config struct {
 	RTPPortMin               int
 	RTPPortMax               int
 	HTTPPort                 int
+	APIToken                 string
+	APITokenPath             string
+	HAMode                   bool
 	WebRTCSinglePeer         bool
 	WebRTCICECandidates      []string
 	WebRTCICEUDPPort         int
@@ -56,6 +65,55 @@ func (c Config) AdvertisedAddress() string {
 	return c.ListenAddress
 }
 
+// IsLoopbackListen reports whether ListenAddress binds only to a loopback interface.
+func (c Config) IsLoopbackListen() bool {
+	addr := strings.Trim(strings.TrimSpace(c.ListenAddress), "[]")
+	if strings.EqualFold(addr, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(addr)
+	return ip != nil && ip.IsLoopback()
+}
+
+// ResolveAPIToken enforces bearer token auth on non-loopback interfaces.
+// Loopback binds do not require a token unless explicitly configured.
+// Home Assistant apps automatically generate and persist a token in APITokenPath.
+func ResolveAPIToken(c Config) (string, error) {
+	if token := strings.TrimSpace(c.APIToken); token != "" {
+		return token, nil
+	}
+	if c.IsLoopbackListen() {
+		return "", nil
+	}
+	if !c.HAMode {
+		return "", errors.New("API_TOKEN is required when LISTEN_ADDRESS is not loopback")
+	}
+
+	if c.APITokenPath != "" {
+		if raw, err := os.ReadFile(c.APITokenPath); err == nil {
+			if existing := strings.TrimSpace(string(raw)); existing != "" {
+				return existing, nil
+			}
+		}
+	}
+
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(buf)
+
+	if c.APITokenPath != "" {
+		if err := os.MkdirAll(filepath.Dir(c.APITokenPath), 0o700); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(c.APITokenPath, []byte(token+"\n"), 0o600); err != nil {
+			return "", err
+		}
+	}
+	return token, nil
+}
+
 // Load reads configuration from /data/options.json (if present) and overlays environment variables.
 func Load() Config {
 	return LoadFrom(DefaultHAOptionsPath)
@@ -64,12 +122,17 @@ func Load() Config {
 // LoadFrom reads configuration from optionsPath (if it exists) and overlays environment variables.
 func LoadFrom(optionsPath string) Config {
 	haOpts, haMode := readHAOptions(optionsPath)
+	if !haMode && strings.TrimSpace(os.Getenv("SUPERVISOR_TOKEN")) != "" {
+		haMode = true
+	}
 
 	defaultRegStore := ""
+	defaultAPITokenPath := ""
 	defaultRTPMax := 40100
 	defaultICEUDPPort := 0
 	if haMode {
 		defaultRegStore = "/data/sip_registrations.json"
+		defaultAPITokenPath = DefaultAPITokenPath
 		defaultRTPMax = 40001
 		defaultICEUDPPort = 8556
 	}
@@ -103,6 +166,9 @@ func LoadFrom(optionsPath string) Config {
 		RTPPortMin:               resolveInt("RTP_PORT_MIN", haOpts, "rtp_port_min", 40000),
 		RTPPortMax:               resolveInt("RTP_PORT_MAX", haOpts, "rtp_port_max", defaultRTPMax),
 		HTTPPort:                 resolveInt("HTTP_PORT", haOpts, "http_port", 8080),
+		APIToken:                 strings.TrimSpace(resolveString("API_TOKEN", haOpts, "api_token", "")),
+		APITokenPath:             strings.TrimSpace(resolveString("API_TOKEN_PATH", haOpts, "api_token_path", defaultAPITokenPath)),
+		HAMode:                   haMode,
 		WebRTCSinglePeer:         resolveBool("WEBRTC_SINGLE_PEER", haOpts, "webrtc_single_peer", true),
 		WebRTCICECandidates:      resolveCSV("WEBRTC_ICE_CANDIDATES", haOpts, "webrtc_ice_candidates"),
 		WebRTCICEUDPPort:         resolveInt("WEBRTC_ICE_UDP_PORT", haOpts, "webrtc_ice_udp_port", defaultICEUDPPort),

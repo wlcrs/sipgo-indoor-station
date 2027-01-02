@@ -26,6 +26,13 @@ func main() {
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel})))
 
+	apiToken, err := config.ResolveAPIToken(cfg)
+	if err != nil {
+		slog.Error("api_token_init_failed", "error", err)
+		os.Exit(1)
+	}
+	cfg.APIToken = apiToken
+
 	if cfg.LocalAddress == "" {
 		if detected := discovery.DetectLocalIP(); detected != "" {
 			cfg.LocalAddress = detected
@@ -78,7 +85,7 @@ func main() {
 	defer func() { _ = sipSrv.Close() }()
 
 	httpSrv := httpapi.New(cfg, eventBus, sipSrv)
-	announcer := discovery.NewSupervisorAnnouncer(cfg.HTTPPort)
+	announcer := discovery.NewSupervisorAnnouncer(cfg.HTTPPort, cfg.APIToken)
 	eventBus.Subscribe(announcer.HandleEvent)
 
 	for _, reg := range regs.Active() {

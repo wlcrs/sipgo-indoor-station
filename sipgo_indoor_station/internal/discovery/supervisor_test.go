@@ -31,6 +31,7 @@ func TestSupervisorAnnouncerPostsOnceAndValidatesToken(t *testing.T) {
 		token:      "test-token",
 		hostname:   "abc123-sipgo-indoor-station",
 		httpPort:   8080,
+		apiToken:   "bridge-api-token",
 		httpClient: srv.Client(),
 		announced:  make(map[string]struct{}),
 	}
@@ -48,7 +49,7 @@ func TestSupervisorAnnouncerPostsOnceAndValidatesToken(t *testing.T) {
 		t.Fatalf("unexpected service: %v", gotPayload["service"])
 	}
 	cfg := gotPayload["config"].(map[string]any)
-	if cfg["host"] != "abc123-sipgo-indoor-station" || cfg["username"] != "8001" || cfg["port"] != float64(8080) {
+	if cfg["host"] != "abc123-sipgo-indoor-station" || cfg["username"] != "8001" || cfg["port"] != float64(8080) || cfg["token"] != "bridge-api-token" {
 		t.Fatalf("unexpected discovery config: %+v", cfg)
 	}
 }

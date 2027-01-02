@@ -2,13 +2,16 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,9 +53,13 @@ func (c *wsClient) close() {
 	c.mu.Unlock()
 }
 
+const ingressProxyIP = "172.30.32.2"
+
 // Server serves the minimal test website, call control API, state WebSocket, and WebRTC signaling WebSocket.
 type Server struct {
 	cfg        config.Config
+	apiToken   string
+	haMode     bool
 	eventBus   *events.Bus
 	controller CallController
 	upgrader   websocket.Upgrader
@@ -72,13 +79,15 @@ type Server struct {
 func New(cfg config.Config, eventBus *events.Bus, controller CallController) *Server {
 	s := &Server{
 		cfg:        cfg,
+		apiToken:   strings.TrimSpace(cfg.APIToken),
+		haMode:     cfg.HAMode,
 		eventBus:   eventBus,
 		controller: controller,
 		appState:   state.New(),
 		apiClients: make(map[*wsClient]struct{}),
-		upgrader: websocket.Upgrader{
-			CheckOrigin: func(*http.Request) bool { return true },
-		},
+	}
+	s.upgrader = websocket.Upgrader{
+		CheckOrigin: s.checkOrigin,
 	}
 
 	mux := http.NewServeMux()
@@ -97,15 +106,15 @@ func New(cfg config.Config, eventBus *events.Bus, controller CallController) *Se
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
-	mux.HandleFunc("GET /api/state", s.handleGetState)
-	mux.HandleFunc("POST /api/call", s.handleCall)
-	mux.HandleFunc("POST /api/answer", s.handleAnswer)
-	mux.HandleFunc("POST /api/reject", s.handleReject)
-	mux.HandleFunc("POST /api/hangup", s.handleHangup)
-	mux.HandleFunc("GET /api/ws", s.handleAPIWS)
+	mux.HandleFunc("GET /api/state", s.requireAuth(s.handleGetState))
+	mux.HandleFunc("POST /api/call", s.requireAuth(s.handleCall))
+	mux.HandleFunc("POST /api/answer", s.requireAuth(s.handleAnswer))
+	mux.HandleFunc("POST /api/reject", s.requireAuth(s.handleReject))
+	mux.HandleFunc("POST /api/hangup", s.requireAuth(s.handleHangup))
+	mux.HandleFunc("GET /api/ws", s.requireAuth(s.handleAPIWS))
 
-	mux.HandleFunc("GET /webrtc/config", s.handleWebRTCConfig)
-	mux.HandleFunc("GET /webrtc/ws", s.handleWebRTCWS)
+	mux.HandleFunc("GET /webrtc/config", s.requireAuth(s.handleWebRTCConfig))
+	mux.HandleFunc("GET /webrtc/ws", s.requireAuth(s.handleWebRTCWS))
 
 	s.httpServer = &http.Server{
 		Addr:    net.JoinHostPort(cfg.ListenAddress, strconv.Itoa(cfg.HTTPPort)),
@@ -422,6 +431,70 @@ func (s *Server) broadcastAPI(payload any) {
 			c.close()
 		}
 	}
+}
+
+func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.isAuthorized(r) {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "reason": "unauthorized"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) isIngressProxy(r *http.Request) bool {
+	if !s.haMode || r.Header.Get("X-Ingress-Path") == "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return host == ingressProxyIP
+}
+
+func (s *Server) isAuthorized(r *http.Request) bool {
+	if s.apiToken == "" || s.isIngressProxy(r) {
+		return true
+	}
+	if auth := r.Header.Get("Authorization"); auth != "" {
+		parts := strings.SplitN(auth, " ", 2)
+		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+			provided := strings.TrimSpace(parts[1])
+			if subtle.ConstantTimeCompare([]byte(provided), []byte(s.apiToken)) == 1 {
+				return true
+			}
+		}
+	}
+	if r.Method == http.MethodGet && (r.URL.Path == "/api/ws" || r.URL.Path == "/webrtc/ws") {
+		if provided := strings.TrimSpace(r.URL.Query().Get("token")); provided != "" {
+			if subtle.ConstantTimeCompare([]byte(provided), []byte(s.apiToken)) == 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Server) checkOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	if s.isIngressProxy(r) {
+		if fwdHost := r.Header.Get("X-Forwarded-Host"); fwdHost != "" && strings.EqualFold(u.Host, fwdHost) {
+			return true
+		}
+	}
+	return false
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

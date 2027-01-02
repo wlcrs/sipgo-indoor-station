@@ -26,6 +26,7 @@ type SupervisorAnnouncer struct {
 	token      string
 	hostname   string
 	httpPort   int
+	apiToken   string
 	httpClient *http.Client
 
 	mu        sync.Mutex
@@ -34,13 +35,14 @@ type SupervisorAnnouncer struct {
 
 // NewSupervisorAnnouncer creates an announcer using SUPERVISOR_TOKEN from the environment.
 // Outside Home Assistant (when SUPERVISOR_TOKEN is empty), Announce is a safe no-op.
-func NewSupervisorAnnouncer(httpPort int) *SupervisorAnnouncer {
+func NewSupervisorAnnouncer(httpPort int, apiToken string) *SupervisorAnnouncer {
 	hostname, _ := os.Hostname()
 	return &SupervisorAnnouncer{
 		baseURL:    DefaultSupervisorURL,
 		token:      strings.TrimSpace(os.Getenv("SUPERVISOR_TOKEN")),
 		hostname:   hostname,
 		httpPort:   httpPort,
+		apiToken:   strings.TrimSpace(apiToken),
 		httpClient: &http.Client{Timeout: 5 * time.Second},
 		announced:  make(map[string]struct{}),
 	}
@@ -69,13 +71,17 @@ func (a *SupervisorAnnouncer) Announce(username string) {
 	a.announced[username] = struct{}{}
 	a.mu.Unlock()
 
+	configPayload := map[string]any{
+		"host":     a.hostname,
+		"port":     a.httpPort,
+		"username": username,
+	}
+	if a.apiToken != "" {
+		configPayload["token"] = a.apiToken
+	}
 	payload := map[string]any{
 		"service": ServiceName,
-		"config": map[string]any{
-			"host":     a.hostname,
-			"port":     a.httpPort,
-			"username": username,
-		},
+		"config":  configPayload,
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
