@@ -200,6 +200,7 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
             LOGGER.debug("WebRTC relay closed for session %s: %s", session_id, err)
             send_message(WebRTCError("webrtc_relay_failed", str(err)))
         finally:
-            self._sessions.pop(session_id, None)
+            if (current := self._sessions.get(session_id)) is not None and current.ws is ws:
+                self._sessions.pop(session_id, None)
             if not ws.closed:
                 await ws.close()
