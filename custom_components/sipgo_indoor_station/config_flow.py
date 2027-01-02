@@ -122,3 +122,60 @@ class SipGoConfigFlow(ConfigFlow, domain=DOMAIN):
             },
             errors=errors,
         )
+
+    async def async_step_reconfigure(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of an existing SIPGo Indoor Station entry."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            name = (user_input.get(CONF_NAME) or DEFAULT_NAME).strip() or DEFAULT_NAME
+            api_token = (user_input.get(CONF_API_TOKEN) or "").strip() or None
+            try:
+                url = normalize_base_url(user_input[CONF_URL])
+            except ValueError:
+                errors["base"] = "invalid_url"
+            else:
+                client = SipGoClient(self.hass, url, api_token)
+                try:
+                    await client.async_get_state()
+                except SipGoAuthError:
+                    errors["base"] = "invalid_auth"
+                except SipGoApiError:
+                    errors["base"] = "cannot_connect"
+                except Exception:
+                    _LOGGER.exception("Unexpected error connecting to %s", url)
+                    errors["base"] = "unknown"
+                else:
+                    new_data = dict(entry.data)
+                    new_data[CONF_URL] = url
+                    new_data[CONF_NAME] = name
+                    if api_token:
+                        new_data[CONF_API_TOKEN] = api_token
+                    else:
+                        new_data.pop(CONF_API_TOKEN, None)
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        title=name,
+                        data=new_data,
+                    )
+
+        suggested = user_input or {
+            CONF_URL: entry.data.get(CONF_URL, DEFAULT_URL),
+            CONF_NAME: entry.data.get(CONF_NAME, DEFAULT_NAME),
+            CONF_API_TOKEN: entry.data.get(CONF_API_TOKEN, ""),
+        }
+        schema = self.add_suggested_values_to_schema(
+            vol.Schema(
+                {
+                    vol.Required(CONF_URL): str,
+                    vol.Optional(CONF_NAME): str,
+                    vol.Optional(CONF_API_TOKEN): str,
+                }
+            ),
+            suggested,
+        )
+        return self.async_show_form(step_id="reconfigure", data_schema=schema, errors=errors)

@@ -15,6 +15,15 @@
         "data": {
           "name": "Doorbell name"
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigure SIPGo Indoor Station",
+        "description": "Update the connection URL, name, or API token for SIPGo Indoor Station.",
+        "data": {
+          "url": "App URL",
+          "name": "Doorbell name",
+          "api_token": "API token (required outside localhost)"
+        }
       }
     },
     "error": {
