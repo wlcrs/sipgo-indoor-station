@@ -53,26 +53,34 @@ func ParseUserAgent(ua string) DeviceMetadata {
 	return meta
 }
 
+// TURNServerError captures a failed startup TURN probe for one server URI.
+type TURNServerError struct {
+	Server string `json:"server"`
+	Error  string `json:"error"`
+}
+
 // AppState matches the JSON payload returned by /api/state and /api/ws.
 type AppState struct {
-	Version                  string  `json:"version"`
-	Registered               bool    `json:"registered"`
-	RegistrationUser         *string `json:"registration_user"`
-	RegistrationSource       *string `json:"registration_source"`
-	RegistrationUserAgent    *string `json:"registration_user_agent"`
-	DeviceManufacturer       *string `json:"device_manufacturer"`
-	DeviceModel              *string `json:"device_model"`
-	DeviceSWVersion          *string `json:"device_sw_version"`
-	DeviceSerialNumber       *string `json:"device_serial_number"`
-	CallState                string  `json:"call_state"`
-	CallID                   *string `json:"call_id"`
-	RemoteIP                 *string `json:"remote_ip"`
-	SelectedAudioCodec       *string `json:"selected_audio_codec"`
-	SelectedAudioPayloadType *int    `json:"selected_audio_payload_type"`
-	LastEvent                *string `json:"last_event"`
-	LastEventAt              *string `json:"last_event_at"`
-	Ringing                  bool    `json:"ringing"`
-	InCall                   bool    `json:"in_call"`
+	Version                  string            `json:"version"`
+	Registered               bool              `json:"registered"`
+	RegistrationUser         *string           `json:"registration_user"`
+	RegistrationSource       *string           `json:"registration_source"`
+	RegistrationUserAgent    *string           `json:"registration_user_agent"`
+	DeviceManufacturer       *string           `json:"device_manufacturer"`
+	DeviceModel              *string           `json:"device_model"`
+	DeviceSWVersion          *string           `json:"device_sw_version"`
+	DeviceSerialNumber       *string           `json:"device_serial_number"`
+	CallState                string            `json:"call_state"`
+	CallID                   *string           `json:"call_id"`
+	RemoteIP                 *string           `json:"remote_ip"`
+	SelectedAudioCodec       *string           `json:"selected_audio_codec"`
+	SelectedAudioPayloadType *int              `json:"selected_audio_payload_type"`
+	LastEvent                *string           `json:"last_event"`
+	LastEventAt              *string           `json:"last_event_at"`
+	Ringing                  bool              `json:"ringing"`
+	InCall                   bool              `json:"in_call"`
+	TURNWarnings             []string          `json:"turn_warnings,omitempty"`
+	TURNErrors               []TURNServerError `json:"turn_errors,omitempty"`
 }
 
 // New creates the initial idle state.
@@ -112,6 +120,16 @@ func PublicEventName(name string) string {
 
 // ApplyEvent updates s in place for the given event.
 func ApplyEvent(s *AppState, e events.Event) {
+	if e.Name == "turn_status" {
+		if warnings, ok := e.Data["warnings"].([]string); ok {
+			s.TURNWarnings = append([]string(nil), warnings...)
+		}
+		if errs, ok := e.Data["errors"].([]TURNServerError); ok {
+			s.TURNErrors = append([]TURNServerError(nil), errs...)
+		}
+		return
+	}
+
 	pubName := PublicEventName(e.Name)
 	ts := ISOTimestamp(e.Timestamp)
 	s.LastEvent = &pubName

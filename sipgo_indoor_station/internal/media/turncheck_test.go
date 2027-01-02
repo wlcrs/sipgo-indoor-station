@@ -11,6 +11,8 @@ import (
 	"github.com/pion/turn/v5"
 
 	"sipgo-indoor-station/internal/config"
+	"sipgo-indoor-station/internal/events"
+	"sipgo-indoor-station/internal/state"
 )
 
 func TestParseTURNURI(t *testing.T) {
@@ -128,5 +130,25 @@ func TestProbeTURNServerUDP(t *testing.T) {
 	// Wrong password should fail cleanly.
 	if _, err := ProbeTURNServer(context.Background(), uri, user, "wrong-pass", 2*time.Second); err == nil {
 		t.Fatal("expected auth failure for wrong TURN password")
+	}
+}
+
+func TestValidateTURNConfigAsyncPublishesStatus(t *testing.T) {
+	bus := events.NewBus()
+	appState := state.New()
+	appState.CallState = "ringing"
+	bus.Subscribe(func(e events.Event) {
+		state.ApplyEvent(&appState, e)
+	})
+
+	ValidateTURNConfigAsync(context.Background(), config.Config{
+		WebRTCICETransportPolicy: "relay",
+	}, bus)
+
+	if len(appState.TURNWarnings) != 1 {
+		t.Fatalf("expected 1 TURN warning in state, got %+v", appState.TURNWarnings)
+	}
+	if appState.CallState != "ringing" || appState.LastEvent != nil {
+		t.Fatalf("turn_status should not clobber call state or last event: %+v", appState)
 	}
 }

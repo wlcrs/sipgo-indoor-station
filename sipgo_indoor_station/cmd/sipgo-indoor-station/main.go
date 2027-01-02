@@ -103,7 +103,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	media.ValidateTURNConfigAsync(ctx, cfg)
+	media.ValidateTURNConfigAsync(ctx, cfg, eventBus)
 
 	errCh := make(chan error, 2)
 	go func() { errCh <- sipSrv.Start(ctx) }()

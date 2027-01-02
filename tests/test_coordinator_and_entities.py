@@ -26,6 +26,7 @@ from homeassistant.const import CONF_NAME, CONF_URL, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.common import MockConfigEntry
 
 
@@ -284,3 +285,34 @@ async def test_entity_metadata_availability_and_button_error(hass: HomeAssistant
             )
 
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_turn_validation_creates_and_clears_repair_issue(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Front Door",
+        data={CONF_URL: "http://127.0.0.1:8080", CONF_NAME: "Front Door"},
+    )
+    entry.add_to_hass(hass)
+    client = SipGoClient(hass, "http://127.0.0.1:8080")
+    coordinator = SipGoCoordinator(hass, entry, client, "Front Door")
+    issue_reg = ir.async_get(hass)
+    issue_id = f"turn_config_invalid_{entry.entry_id}"
+
+    # Warnings + probe errors create a repair issue.
+    coordinator._sync_turn_issues(
+        {
+            "turn_warnings": ["missing creds"],
+            "turn_errors": [{"server": "turns:turn.example.com:5349", "error": "401 Unauthorized"}],
+        }
+    )
+    issue = issue_reg.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert issue.translation_key == "turn_config_invalid"
+    assert "missing creds" in (issue.translation_placeholders or {})["details"]
+    assert "401 Unauthorized" in (issue.translation_placeholders or {})["details"]
+
+    # Clearing warnings & errors deletes the issue automatically.
+    coordinator._sync_turn_issues({"turn_warnings": [], "turn_errors": []})
+    assert issue_reg.async_get_issue(DOMAIN, issue_id) is None

@@ -15,6 +15,8 @@ import (
 	"github.com/pion/turn/v5"
 
 	"sipgo-indoor-station/internal/config"
+	"sipgo-indoor-station/internal/events"
+	"sipgo-indoor-station/internal/state"
 )
 
 const turnProbeTimeout = 5 * time.Second
@@ -219,12 +221,25 @@ func ProbeTURNServer(ctx context.Context, rawURI, username, password string, tim
 	return relayAddr, nil
 }
 
-// ValidateTURNConfigAsync logs static configuration warnings immediately and probes
-// each configured TURN server asynchronously without blocking or failing startup.
-func ValidateTURNConfigAsync(ctx context.Context, cfg config.Config) {
-	for _, msg := range ValidateTURNConfigStatic(cfg) {
+// ValidateTURNConfigAsync logs static configuration warnings immediately, probes
+// each configured TURN server asynchronously without blocking or failing startup,
+// and publishes turn_status events when bus is non-nil.
+func ValidateTURNConfigAsync(ctx context.Context, cfg config.Config, bus *events.Bus) {
+	warnings := ValidateTURNConfigStatic(cfg)
+	for _, msg := range warnings {
 		slog.Warn("turn_config_warning", "message", msg)
 	}
+	publish := func(errs []state.TURNServerError) {
+		if bus == nil {
+			return
+		}
+		bus.Publish(events.New("turn_status", "", map[string]any{
+			"warnings": warnings,
+			"errors":   errs,
+		}))
+	}
+	publish(nil)
+
 	if len(cfg.WebRTCTURNServers) == 0 {
 		return
 	}
@@ -235,6 +250,7 @@ func ValidateTURNConfigAsync(ctx context.Context, cfg config.Config) {
 
 	servers := append([]string(nil), cfg.WebRTCTURNServers...)
 	go func() {
+		var errs []state.TURNServerError
 		for _, raw := range servers {
 			if ctx.Err() != nil {
 				return
@@ -245,9 +261,13 @@ func ValidateTURNConfigAsync(ctx context.Context, cfg config.Config) {
 			relayAddr, err := ProbeTURNServer(ctx, raw, username, password, turnProbeTimeout)
 			if err != nil {
 				slog.Warn("turn_check_failed", "server", raw, "error", err)
+				errs = append(errs, state.TURNServerError{Server: raw, Error: err.Error()})
 				continue
 			}
 			slog.Info("turn_check_ok", "server", raw, "relay_addr", relayAddr)
+		}
+		if len(errs) > 0 {
+			publish(errs)
 		}
 	}()
 }

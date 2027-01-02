@@ -387,6 +387,9 @@ func (s *Server) handleEvent(e events.Event) {
 	s.stateMu.Unlock()
 
 	s.broadcastAPI(map[string]any{"type": "state", "state": snap})
+	if e.Name == "turn_status" {
+		return
+	}
 	s.broadcastAPI(state.EventPayload(state.PublicEventName(e.Name), e.CallID, e.Data))
 
 	switch e.Name {

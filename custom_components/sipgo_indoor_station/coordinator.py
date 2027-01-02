@@ -18,6 +18,7 @@ from aiohttp import WSMsgType
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from webrtc_models import RTCIceServer
 
@@ -94,6 +95,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ws_task: asyncio.Task[None] | None = None
         self._stopping = False
         self._last_device_meta: tuple[Any, ...] | None = None
+        self._last_turn_issues: tuple[str, ...] | None = None
         self._event_listeners: list[Callable[[str, dict[str, Any]], None]] = []
         self.ice_servers: list[RTCIceServer] = []
         self._ice_servers_refresh_at: float | None = None
@@ -178,13 +180,51 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         device_reg.async_update_device(device.id, **metadata)
 
+    def _sync_turn_issues(self, state_data: dict[str, Any]) -> None:
+        """Create or clear a repair issue based on app-reported TURN validation status."""
+        lines: list[str] = []
+        raw_warnings = state_data.get("turn_warnings")
+        if isinstance(raw_warnings, list):
+            lines.extend(str(w) for w in raw_warnings if isinstance(w, str) and w)
+        raw_errors = state_data.get("turn_errors")
+        if isinstance(raw_errors, list):
+            for item in raw_errors:
+                if isinstance(item, dict) and item.get("server") and item.get("error"):
+                    lines.append(f"{item['server']}: {item['error']}")
+
+        key = tuple(lines)
+        if key == self._last_turn_issues:
+            return
+        self._last_turn_issues = key
+
+        issue_id = f"turn_config_invalid_{self.entry_id}"
+        if not lines:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+
+        details = "\n".join(f"- {line}" for line in lines)
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="turn_config_invalid",
+            translation_placeholders={
+                "name": self.device_name,
+                "details": details,
+            },
+        )
+
     async def _async_update_data(self) -> dict[str, Any]:
         if self._ice_servers_refresh_at is not None and time.time() >= self._ice_servers_refresh_at:
             await self.async_refresh_webrtc_config()
         try:
-            return await self.client.async_get_state()
+            state_data = await self.client.async_get_state()
         except SipGoApiError as err:
             raise UpdateFailed(str(err)) from err
+        self._sync_turn_issues(state_data)
+        return state_data
 
     def start_push(self) -> None:
         """Start the background WebSocket listener."""
@@ -238,6 +278,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         if payload.get("type") == "state" and isinstance(payload.get("state"), dict):
                             self.async_set_updated_data(payload["state"])
                             self._sync_device_registry(payload["state"])
+                            self._sync_turn_issues(payload["state"])
                             self._maybe_schedule_ice_refresh()
                         elif payload.get("type") == "event":
                             event_name = payload.get("event")

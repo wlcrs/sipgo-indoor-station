@@ -89,5 +89,11 @@
     "command_failed": {
       "message": "Failed to send the {command} command to SIPGo Indoor Station."
     }
+  },
+  "issues": {
+    "turn_config_invalid": {
+      "title": "Invalid TURN configuration for {name}",
+      "description": "SIPGo Indoor Station reported problems with your TURN configuration, which may prevent away-from-home calls from connecting:\n\n{details}\n\nUpdate the TURN settings in the app's **Configuration** tab and restart the app to clear this issue."
+    }
   }
 }
