@@ -83,8 +83,8 @@ jobs:
       - name: Run prek hooks on all files
         run: uv run --no-sync prek run --all-files --show-diff-on-failure
 
-  ha-e2e:
-    name: Home Assistant + Go E2E test
+  ha-tests:
+    name: Home Assistant unit & E2E tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -100,7 +100,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@v6
 
-      - name: Run HA Core E2E test
+      - name: Run HA unit & E2E tests
         env:
           SIPGO_BINARY: ${{ github.workspace }}/sipgo_indoor_station/sipgo-indoor-station
-        run: uv run --group test pytest -v tests/test_ha_e2e.py
+        run: uv run --locked --group test pytest -v
