@@ -1,71 +1,150 @@
-# sipgo-indoor-station
+# SIPGo Indoor Station
 
-Minimal pure-Go SIP doorbell server + WebRTC audio/video bridge and Home Assistant Core **2026.11+** custom integration in a single repository compatible with both **Home Assistant App Store** and **HACS**.
+Answer your SIP video doorbell and talk back directly from **Home Assistant** — no wall monitor, no cloud service, and no Asterisk/PBX required.
 
-## Repository Layout
+**SIPGo Indoor Station** turns Home Assistant into a lightweight intercom ("indoor station") for SIP doorbells such as **Dahua VTO** and other outdoor stations that support **G.711 (PCMA/PCMU) audio** and **H.264 video**. Everything stays local on your network.
 
-```text
-sipgo-indoor-station/
-├── repository.yaml                  # Home Assistant App Store metadata
-├── hacs.json                        # HACS integration metadata
-├── docs/
-│   └── dashboard-and-notifications.md
-├── custom_components/
-│   └── sipgo_indoor_station/        # HACS custom integration (HA 2026.11+ native two-way audio)
-└── sipgo_indoor_station/            # Pure-Go Home Assistant App (sipgo + pion/webrtc, zero CGo)
-    ├── config.yaml
-    ├── Dockerfile
-    ├── go.mod
-    ├── cmd/
-    └── internal/
-```
+It ships as two pieces inside this single repository:
+1. **Home Assistant App** — receives SIP calls from your doorbell and bridges audio/video to your browser or phone.
+2. **Home Assistant Integration (HACS)** — adds camera, ringing/call sensors, buttons, and doorbell events to Home Assistant.
 
-## Components
+---
 
-### 1. Home Assistant App (`sipgo_indoor_station/`)
-- [`emiago/sipgo`](https://github.com/emiago/sipgo) — RFC 3261/3581/6026 SIP signaling (`REGISTER`, `OPTIONS`, `INVITE`, `ACK`, `BYE`, `CANCEL`)
-- [`pion/webrtc/v4`](https://github.com/pion/webrtc) — browser WebRTC using native **G.711 PCMU/PCMA audio + H.264 video passthrough**
-- Multi-arch `FROM scratch` Docker image — no `run.sh`, no `bash`/`jq`, no PyGObject, no GStreamer, no transcoding, zero CGo
-- Native `/data/options.json` loading (env vars still override) with automatic HA defaults:
-  - Registration persistence: `/data/sip_registrations.json`
-  - Mapped RTP ports: `40000/udp` (audio) and `40001/udp` (H.264 video)
-  - Fixed WebRTC ICE UDP port: `8556/udp`
-  - Default STUN server: `stun:stun.l.google.com:19302`
-  - Ingress sidebar panel (`panel_title: Doorbell SIP`) + built-in test website at `/` + `GET /healthz`
+## Before You Start
 
-### 2. Custom Integration (`custom_components/sipgo_indoor_station/`)
-- **Camera** (`camera.<name>`): native async WebRTC camera with dynamic `CameraEntityCapabilities(two_way_audio=True)` while ringing or in call (auto-answers on WebRTC open)
-- **Binary sensors**: `Registered`, `Ringing`, `In call`
-- **Sensors**: `Call state`, `Audio codec`
-- **Buttons**: `Call`, `Answer`, `Reject`, `Hang up`
-- **Events**: doorbell `EventEntity` + `sipgo_indoor_station_event` on the HA event bus
+Make sure you have:
 
-## Dashboard Card & Notifications
+- **Home Assistant OS or Supervised** running **Core 2026.11+** (needed for native two-way audio).
+- **Two-way audio enabled** in Home Assistant under *Settings → System → Labs*.
+- A **SIP doorbell / outdoor station** that lets you point it at a custom SIP server (UDP port `5060`) with **PCMA or PCMU** audio (and optionally **H.264** video).
+- **Microphone access:** browsers require **HTTPS** (or `localhost`). On the Home Assistant Companion App without HTTPS, use **Android 2026.12.1+** or **iOS 2026.10.3+**.
+- *(Optional, for away-from-home calls over 4G/5G)*: a VPN like WireGuard/Tailscale, or a TURN server (see [docs/coturn.md](docs/coturn.md)).
 
-See [docs/dashboard-and-notifications.md](docs/dashboard-and-notifications.md) for the ready-to-paste Lovelace intercom card YAML and high-priority Android ring notification automation.
+---
 
-## Away-from-Home WebRTC (Coturn)
+## Installation & Setup
 
-See [docs/coturn.md](docs/coturn.md) for a hardened Docker Compose Coturn setup and how to configure `sipgo-indoor-station` to use it.
+### Step 1: Install the App
 
-## Requirements
+1. In Home Assistant, go to **Settings → Apps → App Store**.
+2. Click the **⋮** menu (top right) → **Repositories**.
+3. Add this repository URL:
+   ```text
+   https://github.com/wlcrs/sipgo-indoor-station
+   ```
+4. Refresh, find **SIPGo Indoor Station**, and click **Install**.
 
-- Home Assistant Core **2026.11+** with **Two-way audio** enabled under *Settings → System → Labs*
-- For talking from the HA Android app without HTTPS: companion app **2026.12.1+** (iOS: **2026.10.3+**)
-- For away-from-home WebRTC over 4G/5G: configure a TURN server (`webrtc_turn_servers`) in the app options or use WireGuard/Tailscale
+### Step 2: Configure & Start the App
 
-## Standalone Development
+Open the **Configuration** tab of the **SIPGo Indoor Station** app:
 
-```bash
-cd sipgo_indoor_station
-go vet ./...
-go test -v ./...
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" ./cmd/sipgo-indoor-station
+- **SIP username:** Pick a username for your doorbell (for example, `8001`).
+- **SIP password:** Choose a strong password (change it from the default!).
+- **SIP realm:** Usually your Home Assistant IP address (for example, `192.168.1.125`) or `sip.local`.
+- **Local LAN IP address:** Leave blank to auto-detect. Set it explicitly (e.g., `192.168.1.125`) if your server has multiple network interfaces or VLANs.
+- **API bearer token:** Leave blank — Home Assistant generates one and shares it with the integration automatically.
 
-SIP_USERNAME=8001 \
-SIP_PASSWORD=change-me \
-SIP_REALM=192.168.1.125 \
-LOCAL_ADDRESS=192.168.1.125 \
-LOG_LEVEL=debug \
-./sipgo-indoor-station
-```
+Click **Save** and **Start** the app. You can leave the STUN/TURN settings at their defaults for home Wi-Fi use.
+
+### Step 3: Configure Your Doorbell
+
+On your doorbell's own web interface, point its SIP settings at your Home Assistant host:
+
+| Setting | Value |
+|---|---|
+| **SIP Server / IP** | Your Home Assistant host's LAN IP (e.g., `192.168.1.125`) |
+| **Port** | `5060` |
+| **Transport** | `UDP` |
+| **Username** | Same as **SIP username** in the app (e.g., `8001`) |
+| **Password** | Same as **SIP password** in the app |
+| **Realm / Domain** | Same as **SIP realm** in the app |
+| **Audio codec** | Enable `PCMA` (G.711A) and/or `PCMU` (G.711u) |
+| **Video codec** | Enable `H.264` (optional, for video during the call) |
+| **Destination / Room number to call** | Any extension (for example, `9901` or `100`) — this app accepts incoming calls regardless of the dialed room number |
+
+#### Dahua VTO example
+Menu names vary slightly by firmware, but typically:
+1. Open the VTO web UI and go to **Local Setting → SIP Server** (or **Network Setting → SIP Server**).
+2. Disable the built-in **Enable SIP Server** mode if present so the VTO registers as a client to Home Assistant instead.
+3. Set **Server IP** to your Home Assistant IP, **Port** to `5060`, **SIP Realm** to match the app, and **Username / Password** to match the app.
+4. Set the **Main Stream / Sub Stream** video encoding to **H.264** and audio encoding to **G.711A (PCMA)** or **G.711u (PCMU)**.
+5. Under **Call / Room Number** settings, make sure pressing the doorbell button calls a room/extension (e.g., `9901`).
+
+#### Verify the doorbell connected
+Open the **Doorbell SIP** panel in your Home Assistant sidebar (or check the app logs). Once your doorbell registers, the status will switch to **Registered** — try pressing the doorbell button to verify it changes to **ringing**.
+
+### Step 4: Install the Integration (HACS)
+
+1. Open **HACS** in Home Assistant.
+2. Click the **⋮** menu (top right) → **Custom repositories**.
+3. Add `https://github.com/wlcrs/sipgo-indoor-station` with type **Integration**.
+4. Install **SIPGo Indoor Station** and **restart Home Assistant**.
+
+### Step 5: Add the Discovered Doorbell
+
+1. Go to **Settings → Devices & Services**.
+2. If your doorbell has already registered with the app, Home Assistant will show a discovered **SIPGo Indoor Station** card — click **Add**, give it a name (e.g., `Front Door`), and confirm.
+   - The app URL and security token are filled in automatically.
+
+> **Don't see a discovered card yet?** Make sure the app is running and your doorbell shows **Registered** in the **Doorbell SIP** sidebar panel first — discovery fires once the doorbell registers.
+
+---
+
+## Using It in Home Assistant
+
+Once set up, your device provides:
+
+| Entity | Purpose |
+|---|---|
+| `camera.<name>` | Two-way audio + H.264 video stream during calls (**auto-answers** a ringing call when opened) |
+| `binary_sensor.<name>_ringing` | Turns `on` while someone is ringing the doorbell |
+| `binary_sensor.<name>_in_call` | Turns `on` while a call is active |
+| `binary_sensor.<name>_registered` | *(Diagnostic)* `on` while your doorbell is registered with the app |
+| `sensor.<name>_call_state` | Current call state (`idle`, `ringing`, `answered`, `rejected`, `cancelled`, `ended`, `failed`) |
+| `sensor.<name>_audio_codec` | *(Diagnostic)* Negotiated audio codec (`PCMA` / `PCMU`) |
+| `button.<name>_call` | Start an outbound call to the doorbell without someone ringing |
+| `button.<name>_answer` | Answer a ringing call (useful for listen-only or automations) |
+| `button.<name>_reject` | Reject a ringing call |
+| `button.<name>_hang_up` | End an active call |
+| `event.<name>` | Doorbell event entity (`ring`, `answered`, `rejected`, `cancelled`, `ended`, `failed`) |
+
+For a ready-to-paste Lovelace intercom card and high-priority Android ring notification automation, see **[docs/dashboard-and-notifications.md](docs/dashboard-and-notifications.md)**.
+
+> **Tip:** `camera.<name>` does not provide a 24/7 preview or still snapshots on its own — it only carries audio/video during a SIP call. Pair it with your doorbell's existing RTSP camera for instant live previews and notification snapshots.
+
+---
+
+## Answering Calls Away From Home (4G/5G)
+
+On your home Wi-Fi, calls work out of the box. Over mobile data or restrictive guest/work networks, you have two options:
+
+1. **Use a VPN (easiest):** Connect your phone via WireGuard or Tailscale.
+2. **Run a TURN server:** Follow **[docs/coturn.md](docs/coturn.md)** for a hardened Docker Compose Coturn setup using short-lived `use-auth-secret` credentials.
+
+---
+
+## Troubleshooting
+
+- **Doorbell never shows "Registered":**
+  - Double-check the **Server IP**, port (`5060`), transport (`UDP`), **SIP username**, **SIP password**, and **SIP realm** match on both the doorbell and the app.
+  - Set **Log level** to `debug` in the app configuration, restart, and check the app logs for incoming `REGISTER` messages.
+  - Confirm no firewall or VLAN rule blocks UDP `5060` from the doorbell to Home Assistant.
+- **Calls connect, but there is no audio (or one-way audio):**
+  - Set **Local LAN IP address** explicitly to your Home Assistant host's LAN IP so the doorbell can reach it.
+  - Make sure UDP ports `40000` (audio), `40001` (video), and `8556` (WebRTC) are not blocked between the doorbell, Home Assistant, and your phone/browser.
+  - Ensure **G.711 (PCMA or PCMU)** is enabled on your doorbell (other codecs like Opus or G.722 are not supported).
+- **No "Start talking" button or microphone is blocked:**
+  - Verify **Two-way audio** is enabled under *Settings → System → Labs*.
+  - Browsers block microphone access on plain HTTP — use **HTTPS** (or Companion App **2026.12.1+** on Android / **2026.10.3+** on iOS).
+- **Can I use the app without HACS?**
+  - Yes — the built-in **Doorbell SIP** sidebar panel lets you test and answer calls directly, though you won't get Home Assistant entities, automations, or ring notifications.
+- **Do I need to keep my existing RTSP camera?**
+  - Yes, keep it for 24/7 preview, recording, and snapshots. Use this integration alongside it for ringing detection and two-way talk.
+
+---
+
+## Documentation
+
+- [Dashboard card & Android notification](docs/dashboard-and-notifications.md)
+- [Away-from-home WebRTC with Coturn](docs/coturn.md)
+- [Architecture, API & developer guide](docs/architecture.md)
