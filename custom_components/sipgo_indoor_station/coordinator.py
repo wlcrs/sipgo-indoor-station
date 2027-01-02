@@ -23,7 +23,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import SipGoApiError, SipGoClient
 from .const import DOMAIN
 
-LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 RECONNECT_DELAY_SECONDS = 3.0
 RECONNECT_MAX_DELAY_SECONDS = 60.0
 WS_TIMEOUT_SECONDS = 10.0
@@ -82,7 +82,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> None:
         super().__init__(
             hass,
-            LOGGER,
+            _LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN}_{config_entry.entry_id}",
             update_interval=timedelta(seconds=60),
@@ -114,7 +114,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             payload = await self.client.async_get_webrtc_config()
         except SipGoApiError as err:
-            LOGGER.debug("Failed to fetch /webrtc/config: %s", err)
+            _LOGGER.debug("Failed to fetch /webrtc/config: %s", err)
             return
 
         raw_servers = payload.get("iceServers")
@@ -199,7 +199,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 delay = RECONNECT_DELAY_SECONDS
                 async with ws:
-                    LOGGER.debug("Connected to sipgo state WebSocket at %s", ws_url)
+                    _LOGGER.debug("Connected to sipgo state WebSocket at %s", ws_url)
                     self.config_entry.async_create_background_task(
                         self.hass,
                         self.async_refresh_webrtc_config(),
@@ -211,7 +211,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         try:
                             payload = msg.json()
                         except ValueError:
-                            LOGGER.debug("Ignoring malformed JSON on sipgo state WebSocket: %s", msg.data)
+                            _LOGGER.debug("Ignoring malformed JSON on sipgo state WebSocket: %s", msg.data)
                             continue
                         if not isinstance(payload, dict):
                             continue
@@ -238,7 +238,7 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except asyncio.CancelledError:
                 raise
             except (aiohttp.ClientError, TimeoutError, ValueError) as err:
-                LOGGER.debug("sipgo state WebSocket disconnected (%s): %s", ws_url, err)
+                _LOGGER.debug("sipgo state WebSocket disconnected (%s): %s", ws_url, err)
                 if not self._stopping:
                     self.async_set_update_error(err)
 

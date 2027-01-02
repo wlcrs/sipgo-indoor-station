@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
 
 import aiohttp
@@ -19,6 +19,7 @@ class SipGoAuthError(SipGoApiError):
     """Raised when authentication with sipgo-indoor-station fails."""
 
 
+type SipGoCommand = Literal["call", "answer", "reject", "hangup"]
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)
 
 
@@ -70,8 +71,7 @@ class SipGoClient:
                 if response.status in (401, 403):
                     raise SipGoAuthError(f"GET /api/state unauthorized: {response.status}")
                 if response.status >= 400:
-                    body = await response.text()
-                    raise SipGoApiError(f"GET /api/state failed: {response.status} {body}")
+                    raise SipGoApiError(f"GET /api/state failed with HTTP {response.status}")
                 payload = await response.json()
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise SipGoApiError(f"GET /api/state failed: {err}") from err
@@ -87,8 +87,7 @@ class SipGoClient:
                 if response.status in (401, 403):
                     raise SipGoAuthError(f"GET /webrtc/config unauthorized: {response.status}")
                 if response.status >= 400:
-                    body = await response.text()
-                    raise SipGoApiError(f"GET /webrtc/config failed: {response.status} {body}")
+                    raise SipGoApiError(f"GET /webrtc/config failed with HTTP {response.status}")
                 payload = await response.json()
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise SipGoApiError(f"GET /webrtc/config failed: {err}") from err
@@ -96,7 +95,7 @@ class SipGoClient:
             raise SipGoApiError("GET /webrtc/config returned non-object JSON")
         return payload
 
-    async def async_command(self, command: str) -> dict[str, Any]:
+    async def async_command(self, command: SipGoCommand) -> dict[str, Any]:
         """Send a call control command (answer, reject, hangup)."""
         url = self.http_url(f"/api/{command}")
         try:

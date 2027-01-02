@@ -28,7 +28,7 @@ from .api import SipGoApiError
 from .coordinator import SipGoCoordinator
 from .entity import SipGoEntity
 
-LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 WS_TIMEOUT_SECONDS = 10.0
 WS_TIMEOUT = aiohttp.ClientWSTimeout(ws_close=WS_TIMEOUT_SECONDS)
 
@@ -54,6 +54,7 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
     _attr_camera_entity_capabilities = CameraEntityCapabilities(two_way_audio=True)
     _attr_name = None
     _attr_supported_features = CameraEntityFeature.STREAM
+    # Kept for icons.json lookup; _attr_name = None intentionally uses the device name.
     _attr_translation_key = "doorbell"
 
     def __init__(self, coordinator: SipGoCoordinator) -> None:
@@ -141,7 +142,7 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
             async with asyncio.timeout(WS_TIMEOUT_SECONDS):
                 await session.ws.send_json(payload)
         except (aiohttp.ClientError, TimeoutError) as err:
-            LOGGER.debug("Failed to forward ICE candidate for session %s: %s", session_id, err)
+            _LOGGER.debug("Failed to forward ICE candidate for session %s: %s", session_id, err)
 
     @callback
     def close_webrtc_session(self, session_id: str) -> None:
@@ -189,7 +190,7 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
                 try:
                     payload = msg.json()
                 except ValueError:
-                    LOGGER.debug("Ignoring malformed JSON on WebRTC WebSocket for session %s", session_id)
+                    _LOGGER.debug("Ignoring malformed JSON on WebRTC WebSocket for session %s", session_id)
                     continue
                 if not isinstance(payload, dict):
                     continue
@@ -214,7 +215,7 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
         except asyncio.CancelledError:
             raise
         except (aiohttp.ClientError, ValueError) as err:
-            LOGGER.debug("WebRTC relay closed for session %s: %s", session_id, err)
+            _LOGGER.debug("WebRTC relay closed for session %s: %s", session_id, err)
             send_message(WebRTCError("webrtc_relay_failed", str(err)))
         finally:
             if (current := self._sessions.get(session_id)) is not None and current.ws is ws:

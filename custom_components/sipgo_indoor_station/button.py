@@ -12,7 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import SipGoConfigEntry
-from .api import SipGoApiError
+from .api import SipGoApiError, SipGoCommand
 from .const import DOMAIN
 from .coordinator import SipGoCoordinator
 from .entity import SipGoEntity
@@ -22,7 +22,7 @@ from .entity import SipGoEntity
 class SipGoButtonDescription(ButtonEntityDescription):
     """Describes a SIPGo call control button."""
 
-    command: str
+    command: SipGoCommand
     available_fn: Callable[[dict[str, Any]], bool]
 
 

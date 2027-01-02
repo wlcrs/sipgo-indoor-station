@@ -18,13 +18,14 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.camera import WebRTCError
 from homeassistant.config_entries import SOURCE_HASSIO
+from homeassistant.const import CONF_NAME, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
-from custom_components.sipgo_indoor_station.const import CONF_NAME, CONF_URL, DOMAIN
+from custom_components.sipgo_indoor_station.const import DOMAIN
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BINARY = REPO_ROOT / "sipgo_indoor_station" / "sipgo-indoor-station"

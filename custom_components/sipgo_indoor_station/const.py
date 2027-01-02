@@ -6,8 +6,6 @@ from homeassistant.const import Platform
 
 DOMAIN = "sipgo_indoor_station"
 
-CONF_URL = "url"
-CONF_NAME = "name"
 CONF_API_TOKEN = "api_token"
 
 DEFAULT_URL = "http://sipgo-indoor-station:8080"

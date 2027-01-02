@@ -37,8 +37,8 @@ sipgo-indoor-station/
 - **Camera** (`camera.<name>`): native async WebRTC camera with dynamic `CameraEntityCapabilities(two_way_audio=True)` while ringing or in call (auto-answers on WebRTC open)
 - **Binary sensors**: `Registered`, `Ringing`, `In call`
 - **Sensors**: `Call state`, `Audio codec`
-- **Buttons**: `Answer`, `Reject`, `Hang up`
-- **Events**: fires `sipgo_indoor_station_event` on the HA event bus
+- **Buttons**: `Call`, `Answer`, `Reject`, `Hang up`
+- **Events**: doorbell `EventEntity` + `sipgo_indoor_station_event` on the HA event bus
 
 ## Dashboard Card & Notifications
 

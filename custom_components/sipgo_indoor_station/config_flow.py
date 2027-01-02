@@ -8,10 +8,11 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.const import CONF_NAME, CONF_URL
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .api import SipGoApiError, SipGoAuthError, SipGoClient, normalize_base_url
-from .const import CONF_API_TOKEN, CONF_NAME, CONF_URL, DEFAULT_NAME, DEFAULT_URL, DOMAIN
+from .const import CONF_API_TOKEN, DEFAULT_NAME, DEFAULT_URL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
