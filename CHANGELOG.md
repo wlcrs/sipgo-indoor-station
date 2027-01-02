@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0] - 2027-01-02
+
+### App
+- Added static TURN configuration validation on startup (URI syntax, missing credentials, `relay` without TURN servers, secret overriding static credentials, TTL `< 60`).
+- Added a non-blocking live TURN `Allocate` probe on startup (UDP, TCP, and TLS/`turns:` via `pion/turn/v5`) logging `turn_check_ok` or `turn_check_failed` without blocking or failing startup.
+- Exposed `turn_warnings` and `turn_errors` in `/api/state` and broadcast updates over `/api/ws` via `turn_status` events without affecting `call_state` or `last_event`.
+
+### Integration
+- Automatically creates a warning **Repair issue** (`turn_config_invalid`) in Home Assistant when the app reports TURN warnings or failed server probes, and clears it automatically once resolved.
+- Redesigned `docs/dashboard-and-notifications.md` as a clean indoor SIP station subview (video-first, conditional offline alert, contextual controls, Android **Answer** / **Reject** notification actions) and added anonymized screenshots across `README.md` and `docs/dashboard-and-notifications.md`.
+
 ## [0.2.1] - 2027-01-02
 
 ### App

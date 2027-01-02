@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0] - 2027-01-02
+
+### Added
+- Static TURN configuration validation on startup (checks URI syntax, missing credentials, `relay` policy without TURN servers, secret overriding static credentials, and TTL `< 60`).
+- Non-blocking live TURN `Allocate` probe on startup for UDP, TCP, and TLS (`turns:`) endpoints using `pion/turn/v5`.
+- Expose `turn_warnings` and `turn_errors` in `/api/state` and broadcast updates over `/api/ws` so the Home Assistant integration can surface and auto-clear a Repair issue.
+
 ## [0.2.1] - 2027-01-02
 
 ### Fixed

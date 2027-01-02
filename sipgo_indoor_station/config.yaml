@@ -1,7 +1,7 @@
 name: SIPGo Indoor Station
 slug: sipgo_indoor_station
 description: Pure-Go SIP/WebRTC audio/video bridge (PCMU/PCMA + H.264 passthrough) for SIP door stations
-version: 0.2.1
+version: 0.3.0
 image: ghcr.io/wlcrs/sipgo-indoor-station-{arch}
 arch:
   - amd64
