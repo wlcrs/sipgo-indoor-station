@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.core import HomeAssistant
@@ -11,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import SipGoConfigEntry
 from .api import SipGoApiError
+from .const import DOMAIN
 from .coordinator import SipGoCoordinator
 from .entity import SipGoEntity
 
@@ -20,6 +23,7 @@ class SipGoButtonDescription(ButtonEntityDescription):
     """Describes a SIPGo call control button."""
 
     command: str
+    available_fn: Callable[[dict[str, Any]], bool]
 
 
 DESCRIPTIONS: tuple[SipGoButtonDescription, ...] = (
@@ -27,21 +31,26 @@ DESCRIPTIONS: tuple[SipGoButtonDescription, ...] = (
         key="call",
         translation_key="call",
         command="call",
+        available_fn=lambda state: bool(state.get("registered"))
+        and state.get("call_state") not in {"ringing", "answered"},
     ),
     SipGoButtonDescription(
         key="answer",
         translation_key="answer",
         command="answer",
+        available_fn=lambda state: state.get("call_state") == "ringing",
     ),
     SipGoButtonDescription(
         key="reject",
         translation_key="reject",
         command="reject",
+        available_fn=lambda state: state.get("call_state") == "ringing",
     ),
     SipGoButtonDescription(
         key="hangup",
         translation_key="hangup",
         command="hangup",
+        available_fn=lambda state: state.get("call_state") == "answered",
     ),
 )
 
@@ -65,8 +74,16 @@ class SipGoButton(SipGoEntity, ButtonEntity):
         super().__init__(coordinator, description.key)
         self.entity_description = description
 
+    @property
+    def available(self) -> bool:
+        return super().available and self.entity_description.available_fn(self.state_data)
+
     async def async_press(self) -> None:
         try:
             await self.coordinator.client.async_command(self.entity_description.command)
         except SipGoApiError as err:
-            raise HomeAssistantError(str(err)) from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"command": self.entity_description.command},
+            ) from err

@@ -45,5 +45,10 @@
       "reject": { "name": "Reject" },
       "hangup": { "name": "Hang up" }
     }
+  },
+  "exceptions": {
+    "command_failed": {
+      "message": "Failed to send the {command} command to SIPGo Indoor Station."
+    }
   }
 }
