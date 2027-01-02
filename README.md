@@ -44,6 +44,10 @@ sipgo-indoor-station/
 
 See [docs/dashboard-and-notifications.md](docs/dashboard-and-notifications.md) for the ready-to-paste Lovelace intercom card YAML and high-priority Android ring notification automation.
 
+## Away-from-Home WebRTC (Coturn)
+
+See [docs/coturn.md](docs/coturn.md) for a hardened Docker Compose Coturn setup and how to configure `sipgo-indoor-station` to use it.
+
 ## Requirements
 
 - Home Assistant Core **2026.11+** with **Two-way audio** enabled under *Settings → System → Labs*

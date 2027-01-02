@@ -1,0 +1,218 @@
+# Secure Coturn Setup (Docker Compose)
+
+For away-from-home WebRTC calls over 4G/5G or restrictive corporate/guest Wi-Fi, STUN alone is often not enough behind symmetric or carrier-grade NAT. Running your own [Coturn](https://github.com/coturn/coturn) TURN relay lets both Home Assistant clients and the `sipgo-indoor-station` bridge exchange audio and H.264 video reliably.
+
+> **Important:** `sipgo-indoor-station` currently authenticates to TURN with static **long-term credentials** (`webrtc_turn_username` / `webrtc_turn_password`, i.e. Coturn's `lt-cred-mech`). Do **not** enable `use-auth-secret` (REST HMAC ephemeral credentials), as the app does not generate time-limited TURN tokens.
+
+---
+
+## 1. Prerequisites & Firewall Ports
+
+1. A DNS record pointing to your Coturn server's public IP (for example, `turn.example.com`).
+2. A valid TLS certificate and private key for that hostname (for example, from Let's Encrypt via Certbot or Caddy). Self-signed certificates will be rejected by browsers and the Home Assistant Companion App.
+3. Open / forward these ports to the Coturn host:
+
+| Port | Protocol | Purpose |
+|---|---|---|
+| `3478` | UDP & TCP | STUN / TURN (plain) |
+| `5349` | TCP | TURNS (TURN over TLS) — recommended for restrictive networks |
+| `49160–49200` | UDP | Relayed media port range (adjust to match `min-port` / `max-port`) |
+
+> **Tip:** Keeping the relay range modest (e.g., `49160–49200`, 41 ports) reduces firewall exposure while still being plenty for a home doorbell bridge. If you share the Coturn server with other apps (Matrix, Nextcloud, etc.), widen the range as needed.
+
+---
+
+## 2. Generate Credentials
+
+Generate a strong random password (do not reuse your SIP or Home Assistant password):
+
+```bash
+openssl rand -base64 32
+```
+
+Use a dedicated username such as `sipgo`.
+
+---
+
+## 3. Directory Layout
+
+Create a dedicated directory (for example, `/opt/coturn`):
+
+```text
+/opt/coturn/
+├── docker-compose.yml
+└── turnserver.conf
+```
+
+---
+
+## 4. `turnserver.conf` (Hardened)
+
+Create `/opt/coturn/turnserver.conf` and replace the placeholders:
+
+```ini
+# Network & ports
+listening-port=3478
+tls-listening-port=5349
+min-port=49160
+max-port=49200
+
+# Replace with your public IPv4 address.
+# If Coturn runs behind NAT (e.g., home router port-forwarding), use:
+#   external-ip=YOUR_PUBLIC_IP/YOUR_LAN_IP
+external-ip=YOUR_PUBLIC_IP
+
+# TLS (required for turns:// on port 5349)
+cert=/etc/coturn/certs/fullchain.pem
+pkey=/etc/coturn/certs/privkey.pem
+no-tlsv1
+no-tlsv1_1
+cipher-list="ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305"
+
+# Authentication (static long-term credentials matching sipgo-indoor-station)
+realm=turn.example.com
+lt-cred-mech
+user=sipgo:REPLACE_WITH_STRONG_RANDOM_PASSWORD
+stale-nonce=600
+fingerprint
+
+# Disable unnecessary / risky features
+no-cli
+no-multicast-peers
+no-loopback-peers
+no-tcp-relay
+
+# Prevent SSRF / pivoting into internal networks
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
+denied-peer-ip=192.0.2.0-192.0.2.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=198.51.100.0-198.51.100.255
+denied-peer-ip=203.0.113.0-203.0.113.255
+denied-peer-ip=240.0.0.0-255.255.255.255
+denied-peer-ip=::1
+denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff
+denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+
+# Same-LAN exception (optional):
+# Coturn evaluates allowed-peer-ip BEFORE denied-peer-ip.
+# If Coturn runs on your home LAN and needs to relay to the Home Assistant
+# host's private IP (e.g., 192.168.1.125), uncomment and set that single IP:
+# allowed-peer-ip=192.168.1.125
+
+# Abuse / bandwidth limits
+user-quota=12
+total-quota=100
+max-bps=3000000
+
+# Logging & privacy
+log-file=stdout
+no-software-attribute
+```
+
+Restrict permissions on the config file since it contains your TURN password (match the UID/GID used by your `coturn/coturn` image, e.g., `65534` for `nobody`):
+
+```bash
+chmod 600 /opt/coturn/turnserver.conf
+# Check container UID if needed: docker run --rm --entrypoint id coturn/coturn:4.6.3
+chown 65534:65534 /opt/coturn/turnserver.conf
+```
+
+---
+
+## 5. `docker-compose.yml`
+
+Create `/opt/coturn/docker-compose.yml`:
+
+```yaml
+services:
+  coturn:
+    # Pin a specific release tag (e.g., 4.6.3) instead of :latest in production
+    image: coturn/coturn:4.6.3
+    container_name: coturn
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /var/lib/coturn:rw,noexec,nosuid,size=16m
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - /etc/letsencrypt/live/turn.example.com/fullchain.pem:/etc/coturn/certs/fullchain.pem:ro
+      - /etc/letsencrypt/live/turn.example.com/privkey.pem:/etc/coturn/certs/privkey.pem:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+```
+
+Notes:
+- **`network_mode: host`** avoids publishing a wide UDP port range through Docker's userland proxy and dramatically reduces memory and conntrack overhead.
+- **Certificate permissions:** Because `cap_drop: [ALL]` drops `CAP_DAC_READ_SEARCH`, make sure the `coturn` container user (`nobody` / uid `65534` depending on image version) can read `turnserver.conf`, `fullchain.pem`, and `privkey.pem` — for example, via a dedicated group or a Certbot deploy hook that copies the renewed certs into `/opt/coturn/certs/` with restrictive ownership (`chown` to the container UID and `chmod 600 privkey.pem`) and restarts the container.
+- Start Coturn:
+
+```bash
+cd /opt/coturn
+docker compose up -d
+docker compose logs -f coturn
+```
+
+> **Note on `no-tcp-relay`:** WebRTC media uses UDP between peers and relays. Keeping `no-tcp-relay` enabled prevents clients from using your TURN server as a generic TCP proxy, while still allowing clients to *connect* to Coturn over TCP (`turn:...:3478?transport=tcp`) or TLS (`turns:...:5349?transport=tcp`).
+
+---
+
+## 6. Configure `sipgo-indoor-station`
+
+### Option A: Home Assistant App Options
+
+In Home Assistant, open **Settings → Apps → SIPGo Indoor Station → Configuration** (or edit the YAML view) and set:
+
+```yaml
+webrtc_stun_servers: "stun:turn.example.com:3478"
+webrtc_turn_servers: "turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:5349?transport=tcp"
+webrtc_turn_username: "sipgo"
+webrtc_turn_password: "REPLACE_WITH_STRONG_RANDOM_PASSWORD"
+webrtc_ice_transport_policy: all
+```
+
+Restart the app after saving. The custom integration automatically fetches the updated ICE server list from `GET /webrtc/config` when it reconnects to the app.
+
+### Option B: Standalone Environment Variables
+
+If running the binary directly outside Home Assistant:
+
+```bash
+WEBRTC_STUN_SERVERS="stun:turn.example.com:3478" \
+WEBRTC_TURN_SERVERS="turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:5349?transport=tcp" \
+WEBRTC_TURN_USERNAME="sipgo" \
+WEBRTC_TURN_PASSWORD="REPLACE_WITH_STRONG_RANDOM_PASSWORD" \
+WEBRTC_ICE_TRANSPORT_POLICY="all" \
+./sipgo-indoor-station
+```
+
+> **Caveat on `webrtc_ice_transport_policy`:** Setting `relay` forces the Go bridge's Pion WebRTC peer connection to use relay candidates only (great for testing TURN). However, Home Assistant's `webrtc_models.RTCConfiguration` currently forwards only `iceServers`—not `iceTransportPolicy`—to HA's browser/mobile WebRTC frontend. Leave it on `all` for normal operation.
+
+---
+
+## 7. Verify & Troubleshoot
+
+1. **Test TURN allocation from outside your LAN** (for example, using `turnutils_uclient` or the [Trickle ICE](https://webrtc.github.io/samples/src/content/peerconnection/trickle-ice/) page):
+   - Add `turns:turn.example.com:5349?transport=tcp` with username `sipgo` and your password.
+   - Click **Gather candidates** and confirm you receive a **`relay`** candidate.
+2. **Test a real doorbell call on 4G/5G:**
+   - Temporarily set `webrtc_ice_transport_policy: relay` in `sipgo-indoor-station` and restart the app.
+   - Turn off Wi-Fi on your phone, ring the doorbell, and verify two-way audio + video work.
+   - Set `webrtc_ice_transport_policy: all` back afterward so LAN calls take the direct low-latency path.
+3. **Common issues:**
+   - **No relay traffic when Coturn is on the same LAN:** Add `allowed-peer-ip=<HA_HOST_LAN_IP>` in `turnserver.conf` (remember `allowed-peer-ip` takes precedence over `denied-peer-ip`).
+   - **Calls connect briefly then drop / one-way audio:** Check `external-ip` (use `PUBLIC_IP/LAN_IP` behind NAT) and verify UDP ports `49160–49200` are forwarded on your router/firewall.
+   - **TLS handshake failures on `5349`:** Confirm `turn.example.com` matches the certificate CN/SAN, the certificate is not expired, and the container user can read both PEM files.
+   - **App didn't pick up new TURN credentials:** Restart the `sipgo-indoor-station` app after changing options; check `docker compose logs coturn` for `401 Unauthorized` or `403 Forbidden` messages.
