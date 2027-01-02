@@ -154,15 +154,43 @@ services:
       - /tmp:rw,noexec,nosuid,size=16m
     volumes:
       - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
-      - /etc/letsencrypt/live/turn.example.com/fullchain.pem:/etc/coturn/certs/fullchain.pem:ro
-      - /etc/letsencrypt/live/turn.example.com/privkey.pem:/etc/coturn/certs/privkey.pem:ro
+      - ./certs:/etc/coturn/certs:ro
     command: ["-c", "/etc/coturn/turnserver.conf"]
 ```
 
 Notes:
 - **`network_mode: host`** avoids publishing a wide UDP port range through Docker's userland proxy and dramatically reduces memory and conntrack overhead.
-- **Certificate permissions:** Because `cap_drop: [ALL]` drops `CAP_DAC_READ_SEARCH`, make sure the `coturn` container user (`nobody` / uid `65534` depending on image version) can read `turnserver.conf`, `fullchain.pem`, and `privkey.pem` — for example, via a dedicated group or a Certbot deploy hook that copies the renewed certs into `/opt/coturn/certs/` with restrictive ownership (`chown` to the container UID and `chmod 600 privkey.pem`) and restarts the container.
-- Start Coturn:
+- **Certificate mount:** Mounting `./certs:/etc/coturn/certs:ro` avoids Docker auto-creating empty directories if a certificate file does not exist yet on first startup.
+
+### Automatic TLS Certificate Renewal (Let's Encrypt)
+
+Because `cap_drop: [ALL]` drops `CAP_DAC_READ_SEARCH`, the `coturn` container user (`nobody`, UID/GID `65534`) must be able to read `fullchain.pem` and `privkey.pem` directly (not root-only Let's Encrypt symlinks). Create a Certbot deploy hook at `/etc/letsencrypt/renewal-hooks/deploy/coturn.sh`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+DOMAIN="turn.example.com"
+DEST="/opt/coturn/certs"
+
+mkdir -p "${DEST}"
+install -o 65534 -g 65534 -m 0644 "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" "${DEST}/fullchain.pem"
+install -o 65534 -g 65534 -m 0600 "/etc/letsencrypt/live/${DOMAIN}/privkey.pem" "${DEST}/privkey.pem"
+chown 65534:65534 "${DEST}"
+
+# Reload TLS certs without dropping active calls if supported by your build;
+# otherwise restart the container during low traffic.
+docker kill --signal=SIGUSR2 coturn 2>/dev/null || docker compose -f /opt/coturn/docker-compose.yml restart coturn
+```
+
+Make it executable and run it once to populate `/opt/coturn/certs/` before starting Coturn:
+
+```bash
+chmod +x /etc/letsencrypt/renewal-hooks/deploy/coturn.sh
+/etc/letsencrypt/renewal-hooks/deploy/coturn.sh
+```
+
+Then start Coturn:
 
 ```bash
 cd /opt/coturn
