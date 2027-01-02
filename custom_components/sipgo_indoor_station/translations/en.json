@@ -1,8 +1,10 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Connect to SIPGo Indoor Station",
+        "description": "Enter the base URL of your SIPGo Indoor Station instance (for example, http://homeassistant:8080).",
         "data": {
           "url": "App URL",
           "name": "Doorbell name",
@@ -11,7 +13,7 @@
       },
       "hassio_confirm": {
         "title": "Discovered SIPGo Indoor Station",
-        "description": "A doorbell ({username}) registered with SIPGo Indoor Station at {url}. Add it to Home Assistant?",
+        "description": "A doorbell{username_suffix} registered with SIPGo Indoor Station at {url}. Add it to Home Assistant?",
         "data": {
           "name": "Doorbell name"
         }

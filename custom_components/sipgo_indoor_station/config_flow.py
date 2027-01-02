@@ -118,7 +118,7 @@ class SipGoConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema({vol.Optional(CONF_NAME, default=default_name): str}),
             description_placeholders={
                 "url": self._discovered_url,
-                "username": self._discovered_username or "-",
+                "username_suffix": f" ({self._discovered_username})" if self._discovered_username else "",
             },
             errors=errors,
         )
