@@ -12,6 +12,10 @@ Replace these placeholders with your own values:
 
 ## 1. Indoor SIP Station Subview (Lovelace YAML)
 
+<p align="center">
+  <img src="images/intercom-card.png" alt="Doorbell intercom subview with Talk and Hang up controls (video blurred for privacy)" width="420">
+</p>
+
 Design goals:
 - **Live video first** — full-width RTSP stream with no technical status clutter above it.
 - **Only show problems** — the connection warning stays hidden unless the doorbell actually goes offline.
