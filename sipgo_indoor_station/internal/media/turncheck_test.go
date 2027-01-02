@@ -152,3 +152,108 @@ func TestValidateTURNConfigAsyncPublishesStatus(t *testing.T) {
 		t.Fatalf("turn_status should not clobber call state or last event: %+v", appState)
 	}
 }
+
+func TestValidateTURNConfigPeriodicRecoversAndClearsError(t *testing.T) {
+	// Reserve a UDP port, close it so the first probe fails, then start a TURN server on it.
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := pc.LocalAddr().(*net.UDPAddr).Port
+	_ = pc.Close()
+
+	secret := "periodic-secret"
+	uri := "turn:" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) + "?transport=udp"
+	bus := events.NewBus()
+	updates := make(chan []state.TURNServerError, 8)
+	bus.Subscribe(func(e events.Event) {
+		if e.Name != "turn_status" {
+			return
+		}
+		errs, _ := e.Data["errors"].([]state.TURNServerError)
+		cp := append([]state.TURNServerError(nil), errs...)
+		updates <- cp
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Start with wrong secret so initial probe deterministically fails once server is up.
+	udpListener, err := net.ListenPacket("udp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	badSrv, err := turn.NewServer(turn.ServerConfig{
+		Realm:       "test.local",
+		AuthHandler: turn.LongTermTURNRESTAuthHandler("other-secret", nil),
+		PacketConnConfigs: []turn.PacketConnConfig{
+			{
+				PacketConn: udpListener,
+				RelayAddressGenerator: &turn.RelayAddressGeneratorStatic{
+					RelayAddress: net.ParseIP("127.0.0.1"),
+					Address:      "127.0.0.1",
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ValidateTURNConfigPeriodic(ctx, config.Config{
+		WebRTCTURNServers:       []string{uri},
+		WebRTCTURNSecret:        secret,
+		WebRTCTURNCredentialTTL: 3600,
+	}, bus, 50*time.Millisecond)
+
+	// Drain initial empty publish from static check, wait for probe failure.
+	deadline := time.After(3 * time.Second)
+	gotFail := false
+	for !gotFail {
+		select {
+		case errs := <-updates:
+			if len(errs) == 1 {
+				gotFail = true
+			}
+		case <-deadline:
+			_ = badSrv.Close()
+			t.Fatal("timed out waiting for periodic TURN probe failure")
+		}
+	}
+
+	// Swap in server with matching secret and verify the next periodic probe clears errors.
+	_ = badSrv.Close()
+	udpListener2, err := net.ListenPacket("udp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	goodSrv, err := turn.NewServer(turn.ServerConfig{
+		Realm:       "test.local",
+		AuthHandler: turn.LongTermTURNRESTAuthHandler(secret, nil),
+		PacketConnConfigs: []turn.PacketConnConfig{
+			{
+				PacketConn: udpListener2,
+				RelayAddressGenerator: &turn.RelayAddressGeneratorStatic{
+					RelayAddress: net.ParseIP("127.0.0.1"),
+					Address:      "127.0.0.1",
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = goodSrv.Close() }()
+
+	deadline = time.After(3 * time.Second)
+	for {
+		select {
+		case errs := <-updates:
+			if len(errs) == 0 {
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for periodic TURN probe recovery")
+		}
+	}
+}

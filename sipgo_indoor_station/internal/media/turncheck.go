@@ -19,7 +19,10 @@ import (
 	"sipgo-indoor-station/internal/state"
 )
 
-const turnProbeTimeout = 5 * time.Second
+const (
+	turnProbeTimeout  = 5 * time.Second
+	turnProbeInterval = time.Hour
+)
 
 // ParsedTURNURI represents a validated turn: or turns: server URI.
 type ParsedTURNURI struct {
@@ -222,9 +225,17 @@ func ProbeTURNServer(ctx context.Context, rawURI, username, password string, tim
 }
 
 // ValidateTURNConfigAsync logs static configuration warnings immediately, probes
-// each configured TURN server asynchronously without blocking or failing startup,
-// and publishes turn_status events when bus is non-nil.
+// each configured TURN server on startup and periodically thereafter without
+// blocking or failing startup, and publishes turn_status events when bus is non-nil.
 func ValidateTURNConfigAsync(ctx context.Context, cfg config.Config, bus *events.Bus) {
+	ValidateTURNConfigPeriodic(ctx, cfg, bus, turnProbeInterval)
+}
+
+// ValidateTURNConfigPeriodic runs static TURN validation and probes configured
+// TURN servers immediately and on every interval tick until ctx is cancelled.
+// It publishes turn_status events whenever the set of probe errors changes,
+// allowing Home Assistant to raise and auto-clear the repair issue live.
+func ValidateTURNConfigPeriodic(ctx context.Context, cfg config.Config, bus *events.Bus, interval time.Duration) {
 	warnings := ValidateTURNConfigStatic(cfg)
 	for _, msg := range warnings {
 		slog.Warn("turn_config_warning", "message", msg)
@@ -243,31 +254,85 @@ func ValidateTURNConfigAsync(ctx context.Context, cfg config.Config, bus *events
 	if len(cfg.WebRTCTURNServers) == 0 {
 		return
 	}
-	username, password, _ := cfg.ResolveTURNCredentials(time.Now())
-	if username == "" || password == "" {
+	if _, _, _ = cfg.ResolveTURNCredentials(time.Now()); cfg.WebRTCTURNSecret == "" &&
+		(cfg.WebRTCTURNUsername == "" || cfg.WebRTCTURNPassword == "") {
 		return
 	}
 
-	servers := append([]string(nil), cfg.WebRTCTURNServers...)
+	var validServers []string
+	for _, raw := range cfg.WebRTCTURNServers {
+		if _, err := ParseTURNURI(raw); err == nil {
+			validServers = append(validServers, raw)
+		}
+	}
+	if len(validServers) == 0 {
+		return
+	}
+
 	go func() {
-		var errs []state.TURNServerError
-		for _, raw := range servers {
+		var prevErrs []state.TURNServerError
+		firstRun := true
+		prevFailed := make(map[string]bool, len(validServers))
+
+		runOnce := func() {
+			username, password, _ := cfg.ResolveTURNCredentials(time.Now())
+			if username == "" || password == "" {
+				return
+			}
+			var errs []state.TURNServerError
+			for _, raw := range validServers {
+				if ctx.Err() != nil {
+					return
+				}
+				relayAddr, err := ProbeTURNServer(ctx, raw, username, password, turnProbeTimeout)
+				if err != nil {
+					slog.Warn("turn_check_failed", "server", raw, "error", err)
+					errs = append(errs, state.TURNServerError{Server: raw, Error: err.Error()})
+					prevFailed[raw] = true
+					continue
+				}
+				if firstRun || prevFailed[raw] {
+					slog.Info("turn_check_ok", "server", raw, "relay_addr", relayAddr)
+				} else {
+					slog.Debug("turn_check_ok", "server", raw, "relay_addr", relayAddr)
+				}
+				prevFailed[raw] = false
+			}
 			if ctx.Err() != nil {
 				return
 			}
-			if _, err := ParseTURNURI(raw); err != nil {
-				continue
+			if !turnErrorsEqual(prevErrs, errs) || (firstRun && len(errs) > 0) {
+				prevErrs = append([]state.TURNServerError(nil), errs...)
+				publish(errs)
 			}
-			relayAddr, err := ProbeTURNServer(ctx, raw, username, password, turnProbeTimeout)
-			if err != nil {
-				slog.Warn("turn_check_failed", "server", raw, "error", err)
-				errs = append(errs, state.TURNServerError{Server: raw, Error: err.Error()})
-				continue
-			}
-			slog.Info("turn_check_ok", "server", raw, "relay_addr", relayAddr)
+			firstRun = false
 		}
-		if len(errs) > 0 {
-			publish(errs)
+
+		runOnce()
+		if interval <= 0 {
+			return
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				runOnce()
+			}
 		}
 	}()
+}
+
+func turnErrorsEqual(a, b []state.TURNServerError) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
