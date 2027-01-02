@@ -55,6 +55,11 @@
       "doorbell": {
         "default": "mdi:doorbell-video"
       }
+    },
+    "event": {
+      "doorbell": {
+        "default": "mdi:doorbell"
+      }
     }
   }
 }

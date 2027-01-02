@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
 import ipaddress
 import logging
@@ -92,7 +93,21 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ws_task: asyncio.Task[None] | None = None
         self._stopping = False
         self._last_device_meta: tuple[Any, ...] | None = None
+        self._event_listeners: list[Callable[[str, dict[str, Any]], None]] = []
         self.ice_servers: list[RTCIceServer] = []
+
+    def register_event_listener(
+        self,
+        listener: Callable[[str, dict[str, Any]], None],
+    ) -> Callable[[], None]:
+        """Register a callback invoked for bridge WebSocket events."""
+        self._event_listeners.append(listener)
+
+        def _remove() -> None:
+            if listener in self._event_listeners:
+                self._event_listeners.remove(listener)
+
+        return _remove
 
     async def async_refresh_webrtc_config(self) -> None:
         """Fetch app-configured STUN/TURN servers for HA's WebRTC client."""
@@ -206,16 +221,18 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         elif payload.get("type") == "event":
                             event_name = payload.get("event")
                             if isinstance(event_name, str):
-                                self.hass.bus.async_fire(
-                                    f"{DOMAIN}_event",
-                                    {
-                                        "entry_id": self.entry_id,
-                                        "event": event_name,
-                                        "call_id": payload.get("call_id"),
-                                        "reason": payload.get("reason"),
-                                        "data": payload.get("data", {}),
-                                    },
-                                )
+                                event_data: dict[str, Any] = {
+                                    "entry_id": self.entry_id,
+                                    "event": event_name,
+                                    "call_id": payload.get("call_id"),
+                                    "reason": payload.get("reason"),
+                                    "data": payload.get("data", {}),
+                                }
+                                if "command" in payload:
+                                    event_data["command"] = payload.get("command")
+                                self.hass.bus.async_fire(f"{DOMAIN}_event", event_data)
+                                for listener in list(self._event_listeners):
+                                    listener(event_name, event_data)
                 if not self._stopping:
                     self.async_set_update_error(SipGoApiError("State WebSocket connection closed"))
             except asyncio.CancelledError:

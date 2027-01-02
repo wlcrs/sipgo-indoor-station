@@ -55,6 +55,23 @@
       "answer": { "name": "Answer" },
       "reject": { "name": "Reject" },
       "hangup": { "name": "Hang up" }
+    },
+    "event": {
+      "doorbell": {
+        "name": "Doorbell",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "incoming_call": "Incoming call",
+              "answered": "Answered",
+              "rejected": "Rejected",
+              "cancelled": "Cancelled",
+              "ended": "Ended",
+              "failed": "Failed"
+            }
+          }
+        }
+      }
     }
   },
   "exceptions": {
