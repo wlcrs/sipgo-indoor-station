@@ -19,6 +19,8 @@ from .const import DOMAIN
 
 LOGGER = logging.getLogger(__name__)
 RECONNECT_DELAY_SECONDS = 3.0
+WS_TIMEOUT_SECONDS = 10.0
+WS_TIMEOUT = aiohttp.ClientWSTimeout(ws_close=WS_TIMEOUT_SECONDS)
 
 
 class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -102,7 +104,13 @@ class SipGoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ws_url = self.client.ws_url("/api/ws")
         while not self._stopping:
             try:
-                async with self.client.session.ws_connect(ws_url, heartbeat=30.0) as ws:
+                async with asyncio.timeout(WS_TIMEOUT_SECONDS):
+                    ws = await self.client.session.ws_connect(
+                        ws_url,
+                        heartbeat=30.0,
+                        timeout=WS_TIMEOUT,
+                    )
+                async with ws:
                     LOGGER.debug("Connected to sipgo state WebSocket at %s", ws_url)
                     async for msg in ws:
                         if msg.type is not WSMsgType.TEXT:

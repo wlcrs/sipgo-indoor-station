@@ -15,6 +15,9 @@ class SipGoApiError(Exception):
     """Raised when a request to sipgo-indoor-station fails."""
 
 
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)
+
+
 class SipGoClient:
     """Thin async client for the sipgo-indoor-station HTTP and WebSocket API."""
 
@@ -39,7 +42,7 @@ class SipGoClient:
         """Fetch current registration and call state."""
         url = self.http_url("/api/state")
         try:
-            async with self.session.get(url) as response:
+            async with self.session.get(url, timeout=REQUEST_TIMEOUT) as response:
                 if response.status >= 400:
                     body = await response.text()
                     raise SipGoApiError(f"GET /api/state failed: {response.status} {body}")
@@ -54,7 +57,7 @@ class SipGoClient:
         """Send a call control command (answer, reject, hangup)."""
         url = self.http_url(f"/api/{command}")
         try:
-            async with self.session.post(url) as response:
+            async with self.session.post(url, timeout=REQUEST_TIMEOUT) as response:
                 try:
                     payload = await response.json()
                 except aiohttp.ContentTypeError:

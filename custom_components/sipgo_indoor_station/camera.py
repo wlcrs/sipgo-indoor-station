@@ -28,6 +28,8 @@ from .coordinator import SipGoCoordinator
 from .entity import SipGoEntity
 
 LOGGER = logging.getLogger(__name__)
+WS_TIMEOUT_SECONDS = 10.0
+WS_TIMEOUT = aiohttp.ClientWSTimeout(ws_close=WS_TIMEOUT_SECONDS)
 
 
 @dataclass
@@ -95,13 +97,19 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
 
         ws_url = self.coordinator.client.ws_url("/webrtc/ws")
         try:
-            ws = await self.coordinator.client.session.ws_connect(ws_url, heartbeat=30.0)
+            async with asyncio.timeout(WS_TIMEOUT_SECONDS):
+                ws = await self.coordinator.client.session.ws_connect(
+                    ws_url,
+                    heartbeat=30.0,
+                    timeout=WS_TIMEOUT,
+                )
         except (aiohttp.ClientError, TimeoutError) as err:
             send_message(WebRTCError("webrtc_connect_failed", str(err)))
             return
 
         try:
-            await ws.send_json({"type": "offer", "sdp": offer_sdp})
+            async with asyncio.timeout(WS_TIMEOUT_SECONDS):
+                await ws.send_json({"type": "offer", "sdp": offer_sdp})
         except (aiohttp.ClientError, TimeoutError) as err:
             if not ws.closed:
                 await ws.close()
@@ -128,8 +136,9 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
             },
         }
         try:
-            await session.ws.send_json(payload)
-        except aiohttp.ClientError as err:
+            async with asyncio.timeout(WS_TIMEOUT_SECONDS):
+                await session.ws.send_json(payload)
+        except (aiohttp.ClientError, TimeoutError) as err:
             LOGGER.debug("Failed to forward ICE candidate for session %s: %s", session_id, err)
 
     @callback
@@ -154,8 +163,9 @@ class SipGoDoorbellCamera(SipGoEntity, Camera):
         session.task.cancel()
         if not session.ws.closed:
             try:
-                await session.ws.send_json({"type": "close"})
-            except aiohttp.ClientError:
+                async with asyncio.timeout(WS_TIMEOUT_SECONDS):
+                    await session.ws.send_json({"type": "close"})
+            except (aiohttp.ClientError, TimeoutError):
                 pass
             await session.ws.close()
         try:
