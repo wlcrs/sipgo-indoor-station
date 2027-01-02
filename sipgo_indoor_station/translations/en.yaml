@@ -1,0 +1,90 @@
+configuration:
+  local_address:
+    name: Local LAN IP address
+    description: >-
+      IPv4 address of the Home Assistant host advertised to the door station in
+      SIP SDP and WebRTC ICE candidates (for example, 192.168.1.125). Leave
+      blank to auto-detect from Supervisor.
+  sip_username:
+    name: SIP username
+    description: >-
+      Username the door station uses to register with this app (must match the
+      SIP account configured on your doorbell/outdoor station).
+  sip_password:
+    name: SIP password
+    description: >-
+      Password for the SIP account. Change this from the default before
+      connecting your door station.
+  sip_realm:
+    name: SIP realm
+    description: >-
+      SIP digest authentication realm. Most door stations work with your Home
+      Assistant host IP or a hostname such as sip.local.
+  webrtc_ice_candidates:
+    name: Extra WebRTC ICE candidate IPs
+    description: >-
+      Optional comma-separated extra host IP addresses (for example, a VLAN,
+      VPN, or Tailscale IP) advertised as WebRTC host candidates in addition to
+      the local LAN IP.
+  webrtc_stun_servers:
+    name: STUN servers
+    description: >-
+      Comma-separated STUN server URIs used for NAT discovery (for example,
+      stun:stun.l.google.com:19302 or stun:turn.example.com:3478).
+  webrtc_turn_servers:
+    name: TURN servers
+    description: >-
+      Optional comma-separated TURN/TURNS server URIs for away-from-home calls
+      over 4G/5G or strict NAT (for example,
+      turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp).
+  webrtc_turn_secret:
+    name: TURN shared secret (recommended)
+    description: >-
+      Coturn static-auth-secret for ephemeral use-auth-secret HMAC-SHA1
+      credentials. When set, short-lived credentials are generated automatically
+      and take precedence over the static TURN username/password fields below.
+  webrtc_turn_credential_ttl:
+    name: TURN credential lifetime (seconds)
+    description: >-
+      How long each ephemeral TURN credential generated from the shared secret
+      remains valid (60–86400 seconds; default 3600).
+  webrtc_turn_username:
+    name: Static TURN username (fallback)
+    description: >-
+      Only needed for managed TURN providers that issue fixed credentials
+      instead of a Coturn shared secret. Ignored when TURN shared secret is set.
+  webrtc_turn_password:
+    name: Static TURN password (fallback)
+    description: >-
+      Only needed for managed TURN providers that issue fixed credentials
+      instead of a Coturn shared secret. Ignored when TURN shared secret is set.
+  webrtc_ice_transport_policy:
+    name: WebRTC ICE transport policy
+    description: >-
+      Use "all" for normal operation (direct low-latency LAN connections with
+      TURN fallback). Set to "relay" temporarily to verify that calls work
+      strictly through your TURN server.
+  api_token:
+    name: API bearer token (optional)
+    description: >-
+      Leave blank in Home Assistant: a random token is generated automatically,
+      stored in /data/api_token, and passed to the integration via Supervisor
+      discovery. Only set this if you want to manage a custom token yourself.
+  log_level:
+    name: Log level
+    description: >-
+      Set to "info" for normal use or "debug" to troubleshoot SIP registration,
+      SDP negotiation, RTP flow, and WebRTC ICE issues.
+network:
+  5060/udp:
+    name: SIP UDP port
+    description: SIP signaling listener where the door station registers and sends INVITEs.
+  40000/udp:
+    name: Audio RTP port
+    description: UDP port advertised to the door station for PCMU/PCMA audio RTP.
+  40001/udp:
+    name: Video RTP port
+    description: UDP port advertised to the door station for H.264 video RTP.
+  8556/udp:
+    name: WebRTC ICE UDP port
+    description: Fixed UDP port used for direct browser/app WebRTC media connections.
